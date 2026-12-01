@@ -29,5 +29,4 @@ help scaffold new skills when available, but it is not required.
 ```
 
 Types: feat, fix, refactor, test, docs, chore. The scope is the skill's
-directory name (e.g. `docs(moonbit): ...`). No `Co-Authored-By` trailer and no
-other attribution lines.
+directory name (e.g. `docs(moonbit): ...`).
