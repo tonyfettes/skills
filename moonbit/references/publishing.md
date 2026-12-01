@@ -73,7 +73,26 @@ build/*
 !build/assets/
 ```
 
-Always confirm the result with `moon package --list`.
+Details that bite:
+
+- `exclude` / `include` in `moon.mod` are a hard error, not a warning: a
+  manifest that still carries either one fails to load for every command
+  (`exclude` is no longer supported in module manifests; use `.gitignore` or
+  `.moonignore` to control packaged files).
+- Because `.moonignore` *replaces* the same directory's `.gitignore` instead of
+  adding to it, repeat the entries you still need: adding a `# comment`-only
+  `.moonignore` immediately packages files that `.gitignore` had been hiding.
+- Anchoring is gitignore anchoring: `sidecar/` also drops `internal/sidecar/`.
+  Write `/sidecar/` for the top-level directory only.
+- A `moon.work` that lists member modules stays in the zip, so excluding a
+  member directory (`tests/`, `examples/`) publishes a package that fails to
+  load with `failed to resolve workspace member ./tests`. Exclude `/moon.work`
+  as well, or leave the members in.
+
+Always confirm the result with `moon package --list`. The zip lands in
+`_build/publish/<user>-<module>-<version>.zip`; `unzip -lv` on it shows what the
+registry download actually costs, which is usually `docs/` and generated
+embeds, not the source.
 
 ## `scripts.postadd`
 
