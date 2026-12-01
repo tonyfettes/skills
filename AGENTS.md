@@ -26,10 +26,8 @@ help scaffold new skills when available, but it is not required.
 
 ```
 <type>(<scope>): <description>
-
-Co-Authored-By: <the model that made the change> <its noreply address>
 ```
 
 Types: feat, fix, refactor, test, docs, chore. The scope is the skill's
-directory name (e.g. `docs(moonbit): ...`). Credit the model that actually made
-the change, not a fixed name.
+directory name (e.g. `docs(moonbit): ...`). No `Co-Authored-By` trailer and no
+other attribution lines.
