@@ -6,10 +6,11 @@ This file covers the core: gotchas, core facts, primitives, reference semantics,
 
 | Topic | File |
 |---|---|
-| struct / enum / `extenum` / newtype / derive, visibility, pattern matching | `types.md` |
+| struct / enum / `extenum` / newtype / derive, visibility, modeling absence | `types.md` |
+| Pattern matching (array/view, string/`Bytes`, bitstring, `Map`, `Json`, `or`/`as`/ranges) | `pattern-matching.md` |
 | `String`/`StringView` (UTF-16 safety, interpolation, `<+`/`<?`), regex | `strings-regex.md` |
 | Arrays, `Map`, views, spread, `Iter` | `collections.md` |
-| `Bytes`, byte containers, bitstring patterns | `bytes.md` |
+| `Bytes`, byte containers, `BytesView` | `bytes.md` |
 | Error handling (`suberror`, `raise`/`catch`/`noraise`, `raise?`, `try`) | `errors.md` |
 | Control flow (`for`, `for` state loops instead of functional `loop`, `while`, pipes, loop invariants, `defer`) | `control-flow.md` |
 | Methods, traits, trait objects, operator overloading | `traits-methods.md` |

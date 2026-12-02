@@ -32,10 +32,11 @@ Load the matching reference **before** writing code:
 | Task | Read |
 |---|---|
 | Core syntax (record update, `const`, `Option`/`guard!` idioms, primitives/`BigInt`, `letrec`, label/optional params, `SourceLoc`) | `references/language.md` |
-| Types (`struct`/`enum`/`extenum`/tuple-struct newtypes, custom constructors `T::T`), visibility, modeling absence, pattern matching | `references/types.md` |
+| Types (`struct`/`enum`/`extenum`/tuple-struct newtypes, custom constructors `T::T`), visibility, modeling absence | `references/types.md` |
+| Pattern matching (`match`/`is`, array/view, string/`Bytes`, bitstring, `Map`, `Json`, `or`/`as`/ranges) | `references/pattern-matching.md` |
 | Strings, `StringView` (`trim`, `.to_owned()`), UTF-16/UTF-8 safety, slicing/truncation, length-major ordering, interpolation (`<+`/`<?`), regex (`re"..."`, `=~`) | `references/strings-regex.md` |
 | Arrays, `Map`, view types, spread `..x`, `Iter`/`iter()` protocol | `references/collections.md` |
-| `Bytes`, byte containers (`Buffer()`), `BytesView`, bitstring patterns | `references/bytes.md` |
+| `Bytes`, byte containers (`Buffer()`, `MutArrayView[Byte]`), `BytesView` | `references/bytes.md` |
 | Checked errors (`suberror`, `raise`/`catch`/`noraise`, `raise?`, variant `Show` text, expected-failure tests) | `references/errors.md` |
 | Control flow (`for` range/state loops, `while`/`nobreak`, labelled loops/blocks, pipes, loop invariants, `defer`) | `references/control-flow.md` |
 | Methods, traits, `&Trait` objects, trait/impl visibility, dot-resolution, package-private local methods, operator overloading, indexing `#alias` | `references/traits-methods.md` |

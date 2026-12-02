@@ -2,8 +2,9 @@
 
 The Array family (`Array`/`FixedArray`/`ReadOnlyArray` + views), `Map`,
 view types, spread `..x`, and `Iter[T]`/`Iter2` iterators. Split out of the
-former `strings-data.md` — `String` and regex are in `strings-regex.md`,
-`Bytes` in `bytes.md`, primitives in `language.md`.
+former `strings-data.md` — array/`Map` patterns are in `pattern-matching.md`,
+`String` and regex are in `strings-regex.md`, `Bytes` in `bytes.md`,
+primitives in `language.md`.
 
 ## Array (resizable), FixedArray, ReadOnlyArray, ArrayView
 

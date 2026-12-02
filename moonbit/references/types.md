@@ -1,10 +1,10 @@
 # MoonBit User-Defined Types & Visibility
 
 Defining types (struct / enum / `extenum` / newtype / type alias / `derive`),
-custom constructors, access control, and pattern matching. Split out of
-`language.md` — traits and methods are in `traits-methods.md`, evolving a
-published API (`#alias`, `#deprecated`, `#visibility`, ...) in
-`refactoring.md` ("Evolving public APIs").
+custom constructors, access control, and modeling absence. Split out of
+`language.md` — pattern matching is in `pattern-matching.md`, traits and
+methods are in `traits-methods.md`, evolving a published API (`#alias`,
+`#deprecated`, `#visibility`, ...) in `refactoring.md` ("Evolving public APIs").
 
 ## Access control
 
@@ -424,42 +424,7 @@ exposing `is_null()` directly instead of wrapping every FFI return in `Option`
 
 ## Pattern matching
 
-Match expressions return values. Extensive patterns on arrays, structs, strings.
-
-```mbt check
-///|
-test "pattern matching on Array, struct, StringView" {
-  let arr : Array[Int] = [10, 20, 25, 30]
-  match arr {
-    [] => fail("unexpected empty")                   // empty
-    [single] => fail("unexpected single: \{single}") // single element
-    [first, .. middle, rest] => {
-      let _ : ArrayView[Int] = middle                // middle is ArrayView[Int]
-      assert_true(first is 10 && middle is [20, 25] && rest is 30)
-    }
-  }
-
-  fn classify_point(point : Point) -> String {
-    match point {
-      { x: 0, y: 0 } => "origin"
-      { x, y } if x == y => "diag"
-      { x, .. } if x < 0 => "left"
-      _ => "other"
-    }
-  }
-  assert_eq(classify_point({ x: 0, y: 0 }), "origin")
-
-  fn is_palindrome(s : StringView) -> Bool {
-    for rest = s {
-      match rest {
-        [] | [_] => break true
-        [a, .. mid, b] if a == b => continue mid    // a, b are Char; mid is StringView
-        _ => break false
-      }
-    }
-  }
-  assert_true(is_palindrome("abba"))
-}
-```
-
-(Bitstring patterns for binary parsing live in `bytes.md`.)
+Pattern matching (`match`, `is`, struct/enum/`or`/`as`/ranges, array/view,
+string/`Bytes`, bitstring, `Map`, and `Json` patterns) lives in
+`pattern-matching.md`. (See the `extenum` and `#non_exhaustive` sections above
+for open-enum exhaustiveness rules.)

@@ -1,9 +1,10 @@
 # MoonBit Bytes & Binary Data
 
 `Bytes` (immutable), `b"..."` literals, choosing a byte container
-(`Buffer()`, `MutArrayView[Byte]`), `BytesView`, and bitstring patterns for
-binary parsing. `ArrayView`/view mechanics are in `collections.md`; wire-format
-FFI buffers are in `ffi/c.md` / `ffi/js-wasm.md`.
+(`Buffer()`, `MutArrayView[Byte]`), and `BytesView`. `ArrayView`/view mechanics
+are in `collections.md`; byte and bitstring patterns are in
+`pattern-matching.md`; wire-format FFI buffers are in `ffi/c.md` /
+`ffi/js-wasm.md`.
 
 ## Bytes (immutable)
 
@@ -64,31 +65,7 @@ test "mutable byte storage" {
 
 ## Bitstring patterns (binary parsing)
 
-Match packed bit fields out of `Bytes` / `BytesView` / `Array[Byte]` / `FixedArray[Byte]` / `ArrayView[Byte]` with `u`/`i` (unsigned/signed) + bit width + endianness suffix. `be` allows widths 1..64; `le` only byte-aligned widths (8·n). Without a trailing `..`, the pattern must consume the whole view:
-
-```mbt check
-///|
-test "bitstring patterns" {
-  let packet : Bytes = b"\xD2\x10"
-  match packet[:] {
-    // 1 + 3 + 4 + 8 = 16 bits — consumes both bytes exactly
-    [u1be(flag), u3be(kind), u4be(version), u8be(length)] => {
-      assert_eq(flag, 1)
-      assert_eq(kind, 0b101)
-      assert_eq(version, 0b0010)
-      assert_eq(length, 16)
-    }
-    _ => fail("bad header")
-  }
-  // literal bit patterns validate headers; `..` captures the rest
-  guard b"\xF1\xAA"[:] is [u4be(0b1111), u4be(tag), .. _rest] else { fail("bad prefix") }
-  assert_eq(tag, 1)
-  // signed = two's complement: i1be yields 0 or -1
-  guard b"\x80"[:] is [i1be(i), ..] else { fail("i1be") }
-  assert_eq(i, -1)
-}
-```
-
-Result type depends on width: 1..32 bits → `Int`/`UInt`; 33..64 bits → `Int64`/`UInt64`.
-
----
+Packed bit-field extraction (`u<W>be` / `i<W>be` for widths 1..64, byte-aligned
+`u<8n>le` / `i<8n>le`, and `.. b"..."` / `.. rest` slicing) works directly on
+`Bytes`, `BytesView`, and byte arrays — see `pattern-matching.md` ("Bitstring
+patterns").

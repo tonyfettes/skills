@@ -3,8 +3,9 @@
 `String`/`StringView` (immutable UTF-16, indexing/slicing safety, `trim`/`to_owned()`,
 UTF-8 truncation, length-major ordering), interpolation (`\{...}`, `<+`/`<?`
 streaming), multi-line strings, and regex (`re"..."` literals, `=~` matching).
-Split out of the former `strings-data.md` — Arrays/`Map`/`Iter`/views are in
-`collections.md`, `Bytes` in `bytes.md`, primitives in `language.md`.
+Split out of the former `strings-data.md` — string/`Bytes` patterns are in
+`pattern-matching.md`, Arrays/`Map`/`Iter`/views are in `collections.md`,
+`Bytes` in `bytes.md`, primitives in `language.md`.
 
 ## String (immutable UTF-16)
 
