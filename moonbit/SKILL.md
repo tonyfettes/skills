@@ -35,7 +35,7 @@ Load the matching reference **before** writing code:
 | Types (`struct`/`enum`/`extenum`/tuple-struct newtypes, custom constructors `T::T`), visibility, modeling absence | `references/types.md` |
 | Pattern matching (`match`/`is`, array/view, string/`Bytes`, bitstring, `Map`, `Json`, `or`/`as`/ranges) | `references/pattern-matching.md` |
 | Strings, `StringView` (`trim`, `.to_owned()`), UTF-16/UTF-8 safety, slicing/truncation, length-major ordering, interpolation (`<+`/`<?`), regex (`re"..."`, `=~`) | `references/strings-regex.md` |
-| Arrays, `Map`, view types, spread `..x`, `Iter`/`iter()` protocol | `references/collections.md` |
+| Arrays, `Map`, view types (`ArrayView`, `MutArrayView`, `BytesView`, `StringView`), spread `..x`, `Iter`/`iter()` protocol | `references/collections.md` |
 | `Bytes`, byte containers (`Buffer()`, `MutArrayView[Byte]`), `BytesView` | `references/bytes.md` |
 | Checked errors (`suberror`, `raise`/`catch`/`noraise`, `raise?`, variant `Show` text, expected-failure tests) | `references/errors.md` |
 | Control flow (`for` range/state loops, `while`/`nobreak`, labelled loops/blocks, pipes, loop invariants, `defer`) | `references/control-flow.md` |
@@ -92,7 +92,7 @@ Do **not** answer MoonBit library API questions from memory, training data, or s
 - **Search `core` first; avoid `moonbitlang/x` when `core`/`async` covers it.** CLI parsing → stdlib `@argparse` (never hand-roll an argv loop — `references/cli.md`); String↔Bytes → `core/encoding/utf8`; URI percent-encoding → `core/encoding/percent`; IO (fs, net, sys) → `moonbitlang/async` / `core/async` / `@env`, not `moonbitlang/x/*`. Exception: `moonbitlang/x/path` is preferred for pure path manipulation.
 - **Idiomatic Option, collections, and tests:**
   - Use `unwrap_or` / `if x is Some(v)` / `guard x is Some(v) else`, not `match` on `Option`; forward optional params via `arg?` without branching on `Some`/`None`.
-  - Materialize views (`StringView`/`ArrayView`/`BytesView`) with `.to_owned()`, never `.to_string()`.
+  - Materialize views (`StringView`/`ArrayView`/`MutArrayView`/`BytesView`) with `.to_owned()`, never `.to_string()`.
   - Empty collections: `Map([])` / `Set([])`, not `{}` (warning 0082).
   - Derive `Debug` (not `Show`) for diagnostics; snapshot containers/structs with `debug_inspect`, `Show` types with `inspect`, computed comparisons with `@debug.assert_eq`, and full outputs with `@test.Test::snapshot` (import `moonbitlang/core/test`).
   - Black-box tests and doc tests qualify the package's own API (`@pkg.f`, warning 0025), and every named `moonbitlang/core/*` package needs an explicit `moon.pkg` import (0071).
@@ -105,7 +105,7 @@ Do **not** answer MoonBit library API questions from memory, training data, or s
 |---|---|
 | `Ref(x)`, `Map([], capacity=...)`, `Set([])`, `Buffer()`, `Queue()`, `Deque([], capacity=...)`, `Iter(f)`, `Server(...)` | `X::new(...)` / `@pkg.new()` |
 | `b"..."` for `Bytes` literals; `write_bytesview` on `Buffer` | plain string literal; `write_bytes` |
-| `to_owned()` on `*View`; `s[a:b]` / `clamped_view` / `exact_view` | `to_string` / `to_array` / `to_bytes`; `view(start_offset=)` |
+| `to_owned()` on `*View`; `s[a:b]` / `clamped_view` / `exact_view` / `get_view` / `unsafe_view` | `to_string` / `to_array` / `to_bytes`; `view(start_offset=)` |
 | `trim()`, `has_prefix`/`has_suffix`, `length()`, `!expr` | `trim_space`, `starts_with`/`ends_with`, `size()`, `not(expr)` |
 | `@string.parse_int` / `parse_uint` / `parse_int64` / `parse_double` | `@strconv.*` |
 | `unwrap_or` / `unwrap_or_else` (`if a is Some(_) { a } else { b }` for Option→Option) | `Option::or` / `or_else` |

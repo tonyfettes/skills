@@ -1,7 +1,7 @@
 # MoonBit Collections
 
-The Array family (`Array`/`FixedArray`/`ReadOnlyArray` + views), `Map`,
-view types, spread `..x`, and `Iter[T]`/`Iter2` iterators. Split out of the
+The Array family (`Array`/`FixedArray`/`ReadOnlyArray` + `ArrayView`/`MutArrayView`),
+`Map`, view types, spread `..x`, and `Iter[T]`/`Iter2` iterators. Split out of the
 former `strings-data.md` — array/`Map` patterns are in `pattern-matching.md`,
 `String` and regex are in `strings-regex.md`, `Bytes` in `bytes.md`,
 primitives in `language.md`.
@@ -92,24 +92,104 @@ test "map literals and common operations" {
 
 ## View types
 
-Zero-copy, non-owning read-only slices created with `[:]` syntax. No allocation. Functions taking `StringView`/`BytesView`/`ArrayView` also accept `String`/`Bytes`/`Array` (implicit conversion; the reverse requires `.to_owned()`).
+Zero-copy, non-owning slices — no allocation. All four built-in view types are
+in the prelude:
 
-- `String` → `StringView` via `s[:]`, `s[start:end]`, `s[start:]`, `s[:end]`
-- `Bytes` → `BytesView` via `b[:]`, `b[start:end]`, etc.
-- `Array[T]` / `FixedArray[T]` / `ReadOnlyArray[T]` → `ArrayView[T]` via `a[:]`, etc.
+| View | Mutability | Created from |
+|---|---|---|
+| `StringView` | read-only | `String`, `StringView` via `s[a:b]` |
+| `BytesView` | read-only | `Bytes`, `BytesView` via `b[a:b]` |
+| `ArrayView[T]` | read-only | `Array`, `FixedArray`, `ReadOnlyArray`, `UninitializedArray`, `ArrayView`, `MutArrayView` via `a[a:b]` |
+| `MutArrayView[T]` | read-write | `Array`, `FixedArray`, `MutArrayView` via `.mut_view(start?, end?)` |
 
-**Slicing clamps** (moonc ≥ 0.10.13): out-of-range bounds are clamped,
-negative bounds become 0, and an inverted range is empty — `[1, 2, 3][1:10]`
-has length 2, no abort. A string bound that splits a surrogate pair moves
-inward. Use `exact_view(start~, end~)` when a bad range should abort, or
-`get_view(...)` for `None` on a bad range.
+Functions taking `StringView`/`BytesView`/`ArrayView[T]` also accept
+`String`/`Bytes`/`Array[T]` (and `MutArrayView[T]` implicitly converts to
+`ArrayView[T]`); converting back to an owned container requires `.to_owned()`.
+
+### Slicing modes
+
+Built-in sequences and views provide four slicing levels:
+
+- **`x[start:end]` / `clamped_view(start?, end?)`** (moonc ≥ 0.10.13): clamps
+  out-of-range bounds to `[0, length()]`, turns inverted ranges into an empty
+  view, and never aborts. On `String`/`StringView`, a bound splitting a
+  surrogate pair moves inward (use `split_at` for a lossless partition). `Iter`
+  also supports `it[start:end]` (`Iter::clamped_view`).
+- **`exact_view(start?, end?)`**: strict bounds — aborts if invalid.
+- **`get_view(start?, end?)`**: checked bounds — returns `None` if invalid.
+- **`unsafe_view(start~, end~)`** (and **`unsafe_mut_view(start~, end~)`**):
+  skips bounds checks; caller must guarantee `0 <= start <= end <= length()`
+  (and valid UTF-16 char boundaries on strings).
+
+### Mutable slices (`MutArrayView[T]`)
+
+`MutArrayView[T]` writes through to the backing `Array` or `FixedArray` in
+place (`mv[i] = x`, overlap-safe `blit_from_array`, and in-place `sort` /
+`sort_by` / `sort_by_key` / `stable_sort` / `stable_sort_by`):
+
+- **Strict bounds**: `mut_view(start?, end?)` aborts on invalid bounds (unlike
+  clamping `[:]`).
+- **Slicing downgrades to read-only**: `mv[a:b]` (`clamped_view`),
+  `mv.exact_view(...)`, and `mv.unsafe_view(...)` return **`ArrayView[T]`**,
+  not `MutArrayView[T]`. Call `mv.mut_view(start?, end?)` again for a mutable
+  sub-slice.
+- **No structural mutation while a view is live**: resizing an `Array`
+  (`push`/`pop`/`clear`/`truncate`) does not update existing `ArrayView` or
+  `MutArrayView` bounds/buffers — once the array grows into a new buffer,
+  writes through `MutArrayView` no longer reach the array, and reads may see
+  stale/removed elements (or `undefined` on JS past current length).
+
+### Other core view entry points
+
+- `Deque::as_views() -> (ArrayView[A], ArrayView[A])` — exposes a ring buffer
+  as two contiguous slices without copying (`moonbitlang/core/deque`).
+- `Buffer::view() -> ArrayView[Byte]` — read-only view of written bytes.
+- `String::code_units()` / `StringView::code_units() -> ArrayView[UInt16]`.
+- `Map::get_from_string(StringView)` / `Map::get_from_bytes(BytesView)` —
+  zero-copy key lookup without `.to_owned()`.
+
+```mbt check
+///|
+test "views, MutArrayView, and slicing modes" {
+  let nums = [5, 3, 1, 4, 2]
+  // Bracket slicing clamps; exact_view/get_view/unsafe_view control checking
+  assert_eq(nums[3:10].to_owned(), [4, 2])
+  assert_eq(nums.get_view(start=3, end=10), None)
+  assert_eq(nums.exact_view(start=1, end=4).to_owned(), [3, 1, 4])
+  assert_eq(nums.unsafe_view(start=1, end=3).to_owned(), [3, 1])
+
+  // MutArrayView writes through and sorts in place
+  let mid : MutArrayView[Int] = nums.mut_view(start=1, end=4)
+  mid.sort()
+  assert_eq(nums, [5, 1, 3, 4, 2])
+
+  // Sub-slicing: mut_view stays mutable; [:] downgrades to read-only ArrayView
+  let sub : MutArrayView[Int] = mid.mut_view(start=1, end=3)
+  sub[0] = 30
+  let ro : ArrayView[Int] = mid[:]
+  assert_eq(ro.to_owned(), [1, 30, 4])
+
+  // Overlap-safe blit into a MutArrayView
+  let buf = [0, 1, 2, 3, 4]
+  buf.mut_view(start=2).blit_from_array(buf[:3])
+  assert_eq(buf, [0, 1, 0, 1, 2])
+
+  // Other core view entry points
+  let bb = Buffer()
+  bb.write_bytesview(b"hi")
+  assert_eq(bb.view().length(), 2)
+  assert_eq("ab".code_units().length(), 2)
+  let m : Map[String, Int] = { "foo": 42 }
+  assert_eq(m.get_from_string("  foo  ".trim()), Some(42))
+}
+```
 
 Use views for:
 - Rest patterns (`[first, .. rest]`)
-- Passing slices without allocation
+- Passing read-only (`ArrayView`/`StringView`/`BytesView`) or in-place mutable (`MutArrayView`) slices without allocation
 - Avoiding copies of large sequences
 
-Convert back with `.to_owned()` when you need ownership (works on all view types). Not `.to_string()` (display path) or `.to_array()` — see the `trim`/`StringView` section in `strings-regex.md`.
+Convert back with `.to_owned()` when you need ownership (works on all view types, including `MutArrayView`). Not `.to_string()` (display path) or `.to_array()` — see the `trim`/`StringView` section in `strings-regex.md`.
 
 
 ## Iterators: `Iter[T]` and `Iter2[A, B]`

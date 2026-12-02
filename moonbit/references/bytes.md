@@ -1,8 +1,8 @@
 # MoonBit Bytes & Binary Data
 
 `Bytes` (immutable), `b"..."` literals, choosing a byte container
-(`Buffer()`, `MutArrayView[Byte]`), and `BytesView`. `ArrayView`/view mechanics
-are in `collections.md`; byte and bitstring patterns are in
+(`Buffer()`, `MutArrayView[Byte]`), and `BytesView`. `ArrayView`/`MutArrayView`
+mechanics are in `collections.md`; byte and bitstring patterns are in
 `pattern-matching.md`; wire-format FFI buffers are in `ffi/c.md` /
 `ffi/js-wasm.md`.
 
