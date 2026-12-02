@@ -112,6 +112,10 @@ def check_static_lint() -> list[str]:
                 errors.append(f"{rel}:{line_no}: broken internal pointer to Access control")
             if "taking `String`/`Bytes`/`Array` also accept `*View`" in line:
                 errors.append(f"{rel}:{line_no}: inverted View implicit conversion direction")
+            if "implicit_impl_as_method" in line:
+                errors.append(
+                    f"{rel}:{line_no}: obsolete warning 0079 (`implicit_impl_as_method`) reference"
+                )
 
     return errors
 

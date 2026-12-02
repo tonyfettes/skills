@@ -234,6 +234,8 @@ test "letrec" {
 
 ## Label and optional parameters
 
+**Prefer labelled (`arg~ : T`) and optional (`arg? : T`) parameters over positional arguments** — especially when a function takes multiple parameters, same-typed parameters, boolean flags, or configuration values. Reserve positional parameters for `self` or a single obvious primary input; labelled arguments make call sites self-documenting and prevent argument-order bugs.
+
 ```mbt check
 ///|
 fn g(

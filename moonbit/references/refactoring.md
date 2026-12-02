@@ -109,23 +109,25 @@ call sites that will break, so `moon check` output is the migration worklist.
 Omitting `msg` on the `alias` form makes the old label a silent, permanent
 alias — include `msg` when you intend to remove it.
 
-### Trait methods on the type: `extend`
+### Trait methods on the type: `extend` (compatibility shims only)
 
-A `pub impl Trait for T` (and every `derive`) used to attach its methods to
-`T` implicitly, so `x.m()` worked; that promotion is deprecated and warns
-`implicit_impl_as_method` (0079, on by default since moonc 0.10.14). Decide per
-method whether it is API:
+On `moonc v1.0.0-rc1`, `pub impl` and `#derive(...)` methods are no longer
+implicitly promoted to dot-methods on `T` (calling `x.m()` without `extend` is
+E4015). For new types and derived traits, **do not add `pub extend` in almost
+all cases** — callers use operators (`==`, `<`), `debug_inspect`, `Json(x)`, or
+`Trait::m(x)`. Use `pub extend` only when migrating an existing published API
+whose downstream callers rely on `x.m()`, or when a dot-method is deliberately
+part of the API:
 
 ```mbt nocheck
-pub extend Reverse with Eq::{equal}          // keep `x.equal(y)` as a method
+pub extend Reverse with Eq::{equal}          // deliberately keep `x.equal(y)` as a method
 
 #deprecated("Use `!=` instead", skip_current_package=true)
 #doc(hidden)
-pub extend Reverse with Eq::{not_equal}      // keep compiling, warn callers
+pub extend Reverse with Eq::{not_equal}      // keep compiling, warn downstream callers
 ```
 
-This is core's own pattern (`extends.mbt` files). Dropping a promoted method
-without the `#deprecated` step breaks downstream `x.m()` calls.
+This is core's own migration pattern (`extends.mbt` files).
 
 ### Announcing visibility tightening: `#visibility`
 
@@ -289,17 +291,20 @@ readability checks across the touched file, not just the exact commented line:
 - Do not keep helpers that only return a constant, wrap a single obvious
   expression, or rename a trivial mutation. Inline them unless the helper
   enforces an invariant or names a real domain action.
-- Prefer labeled/optional arguments on constructor functions over `.with_*`
-  builder chains — `T(bg~, label?)`, not `T().with_bg(bg).with_label(l)`.
+- Prefer labelled/optional arguments (`arg~ : T`, `arg? : T`) over positional
+  argument lists and over `.with_*` builder chains — `T(bg~, label?)`, not
+  `T().with_bg(bg).with_label(l)`; reserve positional parameters for `self` or
+  a single obvious primary input.
 - Prefer `ArrayView`/`BytesView`/`StringView` parameters over defensive
   `copy()`/`to_owned()` — document aliasing in the docstring instead of cloning,
   especially on hot paths.
 - Build strings with interpolation or a `StringBuilder`, not `+` concatenation
   chains or several parallel `mut String` accumulators.
-- Do not introduce tuple destructuring merely to save a few lines. Prefer
-  named locals or direct branches when values have separate meanings, especially
-  in configuration and environment plumbing. Use tuples only when the grouped
-  values are a cohesive domain result or an established local pattern.
+- Do **not** return tuples from functions — tuples hurt readability and force
+  positional destructuring; return a named `struct` or `enum` instead, reserving
+  tuples strictly for well-known pairs like coordinates `(x, y)`. Likewise, do
+  not introduce tuple destructuring merely to save a few lines; prefer named
+  locals or direct branches when values have separate meanings.
 - Model absence in the type: a function that can come up empty returns `T?`
   (or raises), a field that starts unset is `T?` — never an in-band sentinel
   (`""`, `-1`, empty array) re-detected downstream with `== ""` /

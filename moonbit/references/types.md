@@ -123,6 +123,10 @@ pub(all) struct Config {
 }
 ```
 
+### Return structured types, not tuples
+
+Do **not** return tuples from functions — positional tuples like `(String, Bool)` or `(Int, Int, String)` hurt readability and force callers to remember field order. Define a named `struct` (or `enum` when outcomes are mutually exclusive) instead. Reserve tuple returns strictly for well-known pairs where order is universally understood, such as coordinates `(x, y)` or `(row, col)`.
+
 ### Custom struct constructors: `fn Type::Type(...)`
 
 A method named after its own struct becomes a constructor — `TypeName(args)` then builds the value directly (no `Type::{ ... }` literal needed at call sites). Constructors are ordinary functions: labelled/optional params, `raise`, and `async` all work:
@@ -346,9 +350,9 @@ priv enum Status {
 
 **Best practice**: always derive `Debug` and `Eq` for data types; add `ToJson` if you test them with `json_inspect()`. Reserve `Show` for genuine display formats via a manual `impl`.
 
-Derives on a non-`priv` type warn `implicit_impl_as_method` (0079) until
-`pub extend T with Trait::{...}` lines say which methods stay — see
-`derive.md` ("Derives and `extend` lines").
+Do **not** add `pub extend` lines for derived traits in the common case —
+operators, `debug_inspect`, `json_inspect`, `Repr(x)`, `Json(x)`, and
+`Trait::method(x)` all work directly through the trait (see `derive.md`).
 
 ---
 

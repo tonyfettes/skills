@@ -8,13 +8,16 @@ Configuring auto-derived traits. For the bare list of derivable traits, see `typ
 - A trait `T` can be derived only if every field used in the type already implements `T`.
 - Always derive `Debug` and `Eq` on data types; add `ToJson` if you `json_inspect` them in tests. Reserve `Show` for genuine display formats via a manual `impl Show for T with fn output(...)`.
 - For `FromJson` / `ToJson` arguments more advanced than `style`, `rename_fields`, and per-field `rename`, **manually implement the trait** — not the old `repr` / `case_repr` / `default` / `rename_all` arguments.
-- On a non-`priv` type every derive warns `implicit_impl_as_method` (0079) until you add `extend` lines — see below.
+- Do **not** add `pub extend` for derived trait methods in almost all cases — see below.
 
-## Derives and `extend` lines (warning 0079)
+## Derives do NOT need `pub extend`
 
-Derived impls are `pub`, and the compiler still attaches their methods to the
-type as regular methods (`x.to_json()`, `T::default()`) — an implicit
-promotion that warns (core adds the same lines in its `extends.mbt` files). Say explicitly which methods stay:
+Derived impls (and `pub impl`) are **not** implicitly attached to the type as
+dot-methods on `moonc v1.0.0-rc1` (the old implicit-promotion warning `0079` is
+gone; calling an unextended method with dot syntax is simply E4015).
+
+In the vast majority of cases, **write only `#derive(...)` with no `pub extend`
+lines**:
 
 ```mbt check
 ///|
@@ -25,28 +28,23 @@ pub(all) enum Level {
 }
 
 ///|
-pub extend Level with ToJson::{to_json} // keep `level.to_json()`
-
-///|
-#deprecated
-pub extend Level with Eq::{equal, not_equal} // acknowledge; `==` / `!=` still work
-
-///|
-#deprecated
-pub extend Level with @debug.Debug::{to_repr} // `debug_inspect` / `Repr(x)` still work
+test "derived traits work without pub extend" {
+  assert_true(Level::Low != Level::High)
+  debug_inspect(Level::Low, content="Low")
+  json_inspect(Level::High, content="High")
+  let _ : Json = @json.to_json(Level::Low)
+}
 ```
 
-- Operators, `debug_inspect`, `json_inspect`, `Repr(x)` and `Trait::method(x)`
-  go through the trait and need no method; extend only what you call with dot
-  syntax. A non-`pub` `extend` does not silence the warning.
-- `priv` types never warn — internal-only types should be `priv` anyway
-  (`missing_priv`, 0004).
-- The warning text lists each trait's method set: `Eq::{equal, not_equal}`,
-  `Compare::{compare, op_lt, op_le, op_gt, op_ge}`, `Hash::{hash, hash_combine}`,
-  `Default::{default}`, `Show::{output, to_string}`, `FromJson::{from_json}`
-  (`@json.FromJson` outside the json package). Naming `@debug.Debug` in an
-  `extend` line needs `moonbitlang/core/debug` imported; `#derive(Debug)` alone
-  does not.
+- Operators (`==`, `!=`, `<`, ...), `debug_inspect`, `json_inspect`, `Repr(x)`,
+  `Json(x)` / `@json.to_json(x)`, `@json.from_json`, `Default::default()`, and
+  `Trait::method(x)` all dispatch through the trait and need **no** `pub extend`.
+- Only write `pub extend T with Trait::{m}` in rare cases where a dot-method
+  (`x.m()`) is deliberately part of your public API, or `#deprecated pub extend`
+  when keeping a compatibility shim for existing downstream callers (see
+  `refactoring.md`).
+- Note: naming `@debug.Debug` in an `extend` line requires importing
+  `moonbitlang/core/debug`; `#derive(Debug)` alone does not.
 
 ## Derivable traits
 

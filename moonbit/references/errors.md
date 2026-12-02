@@ -126,17 +126,12 @@ pub impl Show for ShareError with fn output(self, logger) {
     },
   )
 }
-
-///|
-pub extend ShareError with Show::{to_string, output}
 ```
 
-The trailing `pub extend` line is required: without it the
-compiler warns `implicit_impl_as_method` (0079) that `to_string`/`output` are
-being promoted to methods implicitly. Every `#derive(...)` on a non-`priv`
-suberror needs the same treatment (`pub extend E with @debug.Debug::{to_repr}`,
-or `#deprecated pub extend ...` to retire the method — see `derive.md`), so
-derive only what something actually uses.
+No `pub extend` line is needed — `"\{error}"`, `inspect(error)`, and
+`Show::to_string(error)` all dispatch through `Show` directly. Same for derived
+traits on suberrors (`#derive(Debug, Eq)`): do not add `pub extend` unless a
+dot-method is explicitly part of the API (see `derive.md`).
 
 Binding several variants in a `catch` gives an `Error`, and interpolation
 still reaches the suberror's `Show`:

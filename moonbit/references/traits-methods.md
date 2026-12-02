@@ -32,10 +32,6 @@ pub impl Show for Rectangle with fn output(self, logger) {
 }
 
 ///|
-/// A `pub impl` needs `pub extend` to keep its methods dot-callable (0079)
-pub extend Rectangle with Show::{to_string, output}
-
-///|
 priv trait Named {
   fn name() -> String                         // no `self` parameter — not object-safe
 }
@@ -98,7 +94,7 @@ test "overloading and direct trait calls" {
 When you write `x.m(...)`:
 
 1. A **regular method** (`fn T::m`) always wins over a trait `impl` with the same name.
-2. A trait `impl` is dot-callable **only if it lives in the package of the self type** — from other packages, call `Trait::m(x)` or go through a generic with a trait bound. For a `pub impl` (and every `derive`), that dot access is a deprecated implicit promotion (warning 0079): declare `pub extend T with Trait::{m}` to keep `x.m()`, or `#deprecated pub extend ...` to retire it (see `derive.md`).
+2. A trait `impl` (or `#derive`) is **not** implicitly dot-callable (calling `x.m()` without an explicit `extend` is E4015) — use `Trait::m(x)`, operators, or a generic bound instead. Only add `pub extend T with Trait::{m}` when a dot-method is deliberately part of the API or a compatibility shim (almost never needed for derived traits — see `derive.md`).
 3. If multiple traits provide same-named dot-callable methods, it's an **ambiguity error** — qualify with `Trait::m(x)`.
 4. On a **type parameter**, dot calls are only for a single, directly written bound: with several bounds, or a method from a super-trait, write `Trait::m(x)` (warning 0083).
 
@@ -316,7 +312,7 @@ If your method name shadows one from the type's home package, the compiler emits
 priv struct Vector(Int, Int)
 
 ///|
-impl Add for Vector with fn add(self, other) {   // a `pub impl` would also need `pub extend` (0079)
+impl Add for Vector with fn add(self, other) {
   Vector(self.0 + other.0, self.1 + other.1)
 }
 
