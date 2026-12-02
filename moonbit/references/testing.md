@@ -309,7 +309,7 @@ moon coverage report -f summary  # consume the collected data
 ```
 
 `moon test --enable-coverage` drops `moonbit_coverage_*.txt` files under the
-build directory (e.g. `_build/wasm-gc/debug/test/`); `moon coverage report`
+build directory (e.g. `_build/wasm/debug/test/`); `moon coverage report`
 picks them up from there.
 
 #### Report formats (`-f`)

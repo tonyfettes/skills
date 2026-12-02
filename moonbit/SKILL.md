@@ -9,7 +9,7 @@ Authoritative guide for writing, refactoring, testing, and binding MoonBit proje
 
 ## Toolchain version baseline
 
-Baseline: **moonc v0.10.20 / moon 0.1.20261104** (2026-11), with
+Baseline: **moonc v1.0.0-rc1 / moon 0.1.20261126** (2026-11), with
 `moonbitlang/async` 0.22.x. Checked code blocks in `references/` compile on it.
 Compared with training-era MoonBit (≈ v0.10.4), these changes bite most often:
 
@@ -17,6 +17,10 @@ Compared with training-era MoonBit (≈ v0.10.4), these changes bite most often:
   `pkgtype(kind: "executable")` replaces `"is-main"`.
 - Derive with a `#derive(...)` line above the type; `derive` / `pub impl` on a
   non-`priv` type need `pub extend` lines.
+- `trait` method signatures and `impl Trait for T with fn method(...)` carry
+  `fn` (`moon fmt` inserts it).
+- `.mbtx` inline `import { ... }` blocks must live in a leading `---- ... ----`
+  frontmatter block (error 3001 outside frontmatter).
 - `try?` is removed, state loops are `for` (not `loop`), partial matches are errors.
 - `moon fmt` rewrites `Int` / `UInt` to `Int32` / `UInt32`.
 - Builtin types have no `.to_json()` dot method — `Json(x)` or `@json.to_json(x)`.
@@ -24,19 +28,19 @@ Compared with training-era MoonBit (≈ v0.10.4), these changes bite most often:
 - Async cancellation is not catchable; async IO also ships in core as
   `moonbitlang/core/async` with a different API (`references/async.md`).
 
-**Assume the toolchain is v0.10.20** and follow this skill's guidance as-is —
+**Assume the toolchain is v1.0.0-rc1** and follow this skill's guidance as-is —
 do not preemptively run `moon version` or second-guess the references. Deviate
 only when you observe evidence of a different version: unrecognized syntax in
 existing code, a compiler error/warning contradicting this skill, or a flag or
 feature behaving differently than documented here. In that case:
 
 1. Run `moon version --all` to get the actual installed version.
-2. If it differs from v0.10.20, check the official release notes at
+2. If it differs from v1.0.0-rc1, check the official release notes at
    <https://www.moonbitlang.com/updates/> (fetch the page; each entry links a
    per-release changelog) and `${MOON_HOME}/lib/core/CHANGELOG.md` for what
    changed, and prefer the installed toolchain's behavior over this skill where
    they conflict. On an **older** toolchain (e.g. `moon fmt` rejects
-   `pkgtype(...)`), fall back to the spellings the compiler accepts.
+   `pkgtype(...)` or `.mbtx` frontmatter), fall back to the spellings the compiler accepts.
 3. Note the discrepancy to the user so the skill can be updated.
 
 ## Route to references by task
@@ -60,7 +64,7 @@ Load the reference matching your current work BEFORE writing code:
 | Multi-module workspaces (`moon.work`, `moon work init/use/sync`) | `references/project-config.md` |
 | Designing visibility and public API shape (`pub`, opaque types, `.mbti` review) | `references/types.md` + `references/project-config.md` |
 | Refactoring (API shrinkage, package splits, coverage gap filling, readability rules) | `references/refactoring.md` |
-| Evolving a published API (`#alias`, `#as_free_fn`, `#deprecated`, `#label_migration`, `#visibility`, `#alert`) | `references/refactoring.md` |
+| Evolving a published API (`#alias`, `#as_free_fn`, `#deprecated`, `#label_migration`, `#visibility`, `#alert`, `#internal`) | `references/refactoring.md` |
 | Optimizing data layout with `#valtype` (unboxing, flat arrays, value enums, the visibility interaction) | `references/valtype.md` |
 | Optimizing hot-path code on the native backend (refcount traffic, polymorphic `Eq` on enums, cross-package inlining, reading generated C/asm, `moon tool demangle` for `_M0...` symbols) | `references/optimization.md` |
 | SIMD with the experimental `V128` type (`@v128` lane ops, wasm SIMD128 mirror) | `references/optimization.md` |
@@ -157,7 +161,7 @@ If you are about to write MoonBit syntax you have not verified, read the matchin
 Pay special attention to:
 - newtype conventions (`struct NewType(OldType)` with `.0` access) — `types.md`
 - visibility defaults and opaque/public type choices — `types.md`
-- string safety rules (`String[i]` returns `UInt16`, may abort, and slicing can also abort) — `strings-regex.md`
+- string safety rules (`String[i]` returns `UInt16` and may abort; bracket slicing `s[a:b]` clamps and never aborts — use `exact_view` for strict bounds) — `language.md` / `strings-regex.md`
 - ASCII-vs-Unicode text handling patterns, `Char::to_ascii_lowercase` / `to_ascii_uppercase` — `language.md` (primitives) / `strings-regex.md`
 
 ## Agent Workflow
@@ -287,7 +291,7 @@ my_module
 - **Do not write `guard` without `else` — or its explicit spelling `guard!` — without user approval** — `guard cond` / `guard x is Pattern` with no `else` panics at runtime when the condition fails; newer toolchains warn (`guard_inexhaustive`, 0087) and suggest `guard!`, which panics identically but states the intent. The panic is NOT a raised error — it bypasses `catch` and error types entirely. Treat both like `abort`. Default to `guard ... else { ... }` with an early return, typed error, or fallback. In tests too: prefer raising via `guard ... else { fail("...") }` over panicking. See "guard without else" in `references/language.md`.
 - **Test failure priority: re-raise > `fail` > never `abort`** — in tests, prefer letting the error propagate (the test fails with the actual error); use `fail(...)` only when propagation is impossible; never `abort` in a test.
 - **Don't `match` an Option** — use `x.unwrap_or(...)` (and friends) for trivial defaults, `if x is Some(v) { ... } else { ... }` for branching (chain it with related boolean conditions when that removes a nested `match` without hiding behavior), or `guard x is Some(v) else { ... }` for early exit. Reserve `match` for enums with several meaningful arms.
-- **Don't encode absence or failure as sentinel values (`""`, `-1`, empty array)** — model it in the type. A function that can come up empty returns `T?` (or raises a typed `suberror`), never `""`; a field that starts unset is `String?`, not `String` initialized to `""`; an optional param whose absence matters downstream is `arg? : T?`, never `arg? : String = ""` re-detected with `== ""` later. `unwrap_or("")` is legitimate only at the last step before display/serialization — never mid-pipeline. `catch { _ => "" }` swallows the error AND corrupts the domain. Litmus test: if any code branches on `== ""` / `.is_empty()` to mean "present or not", the type should have been `T?`. Boundary validation that rejects empty input (`guard name.trim() != "" else { raise ... }`) is fine — that rejects bad data rather than encoding absence. See "Modeling absence" in `references/types.md`.
+- **Don't encode absence or failure as sentinel values (`""`, `-1`, empty array)** — model it in the type. A function that can come up empty returns `T?` (or raises a typed `suberror`), never `""`; a field that starts unset is `String?`, not `String` initialized to `""`; an optional param whose absence matters downstream is `arg? : T` (already typed `T?` inside), never `arg? : String = ""` re-detected with `== ""` later. `unwrap_or("")` is legitimate only at the last step before display/serialization — never mid-pipeline. `catch { _ => "" }` swallows the error AND corrupts the domain. Litmus test: if any code branches on `== ""` / `.is_empty()` to mean "present or not", the type should have been `T?`. Boundary validation that rejects empty input (`guard name.trim() != "" else { raise ... }`) is fine — that rejects bad data rather than encoding absence. See "Modeling absence" in `references/types.md`.
 - **Don't swallow all async errors** — a catch-all `catch { _ => () }` in async code is for genuinely best-effort operations only. Since `moonbitlang/async` 0.22.0 `catch` cannot capture cancellation, so do **not** add an `error if @async.is_being_cancelled() => raise error` arm — it is dead code; see `references/async.md`.
 - **Don't catch an error just to re-wrap it**, and give a package's own `suberror` one variant per cause rather than a single `E(String)` — see "Let errors propagate" in `references/errors.md`.
 - **Don't write a `Result`-returning or `try_*` function where `raise` works** — declare `-> T raise E`; keep `Result` as local data only (`result_error_return`, 0078).
@@ -317,10 +321,10 @@ my_module
 - **No `finally`** in MoonBit — use `defer expr` / `defer { ... }` for scope-exit cleanup (runs on normal exit and when an error propagates); see `references/control-flow.md`
 - **Cancellation-critical async cleanup** — in `moonbitlang/async` (≥ 0.22.0), `defer`/`errdefer` run on cancellation but `catch` does not; any async operation inside the cleanup is itself cancelled immediately; must-complete cleanup needs `@async.protect_from_cancel`, with important refinements — read `references/async.md` before writing one. `TaskGroup::add_defer` takes a `nocancel` callback; a `nocancel` function cannot call cancellable async code (error 4227) — wrap it in `protect_from_cancel`. A cancellable call inside `defer`/`errdefer` warns `cancellable_defer` (0098) — fixes in `references/async.md`. React to cancellation with `@async.handle_cancellation`.
 - **Async pipeline backpressure** — use **bounded** queues between reader/writer tasks (an `Unbounded` inbound queue can OOM the process); shutdown/queue-draining rules in `references/async.md`.
-- **No cross-package extension methods** — you cannot define `@otherpkg.Type::method` from outside that type's own package. Use free functions or define a trait and `impl Trait for @otherpkg.Type` instead.
-- **Do NOT use context7** for MoonBit library lookups — MoonBit packages aren't indexed there. Use `moon ide doc`, mooncakes.io, the moon registry cache (`${MOON_HOME:-$HOME/.moon}/registry/cache/`), `.mbti` files, or the library's source/GitHub instead.
+- **No public cross-package extension methods** — you cannot define `pub fn @otherpkg.Type::method` from outside that type's own package; use free functions or define a trait and `impl Trait for @otherpkg.Type` instead. Package-private local methods (`fn Int::helper(...)`) on foreign types are allowed (see `references/traits-methods.md`).
+- **Do NOT use context7** for MoonBit library lookups — MoonBit packages aren't indexed there. Use `moon ide doc`, `moon fetch`, mooncakes.io, the moon registry cache (`${MOON_HOME:-$HOME/.moon}/registry/cache/`), `.mbti` files, or the library's source/GitHub instead.
 - **Avoid `moonbitlang/x` when a `core`/`async` equivalent exists** — `moonbitlang/x` is a staging/experimental grab-bag. IO (fs, network) → `moonbitlang/async`; encoding → `moonbitlang/core/encoding`. Exception: `moonbitlang/x/path` for pure path manipulation is fine and preferred over hand-rolled string splitting. Only reach for other `x` packages when the user explicitly asks.
-- **Declarations**: aliases are `type Alias = T` or `#alias(...)` (not `typealias B as A`); error payloads are `suberror E { E(T) }` (not `suberror E T`); mark async/raising lambdas `async` / `raise` explicitly.
+- **Declarations**: aliases are `type Alias = T` or `#alias(...)` (not `typealias B as A`); error payloads are `suberror E { E(T) }` (not `suberror E T`); for explicit async/raising anonymous functions use `async fn(...) { ... }` / `fn(...) raise { ... }` (`async () => ...` is a parse error; plain `() => { ... }` infers `async` from the expected type).
 - **Postfix `catch` can't be a bare scrutinee** — `match f() catch { ... } { ... }` is a parse error; wrap in parentheses or bind with `let` first.
 - **Read `Json` by pattern matching**, not accessors like `.value(key)` / `.as_string()`: `if json is Object(obj) { obj.get(key) }`, `if json is String(s) { ... }`.
 - **`#valtype` limits**: no `mut` fields and no recursive value types (error 4173); nested value types, >6 fields and reference payloads are allowed on current compilers — see `references/valtype.md`.

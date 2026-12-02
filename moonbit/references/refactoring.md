@@ -42,7 +42,7 @@ Do not move a **public concrete type** into `internal/*` and recover it with `pu
 Shims and attributes for changing a published API without breaking callers:
 renaming (`#alias`), fn↔method moves (`#as_free_fn`), deprecation
 (`#deprecated`), parameter changes (`#label_migration`), visibility tightening
-(`#visibility`), and usage warnings (`#alert`). Needed whenever a package has
+(`#visibility`), and usage warnings (`#alert` / `#internal`). Needed whenever a package has
 external consumers — during feature work and releases, not just refactors.
 
 ### Free function ↔ method: `#as_free_fn`
@@ -148,28 +148,40 @@ pub(all) struct Point {
 Pass the message positionally — the `message=` keyword form crashed the
 compiler on moon 0.1.20260629.
 
-### Warning on use: `#alert(category, "msg")`
+### Warning on use: `#alert` and `#internal`
 
-Attaches a warning to an API that fires at every call site — for `unsafe`,
-`experimental`, or project-specific categories, without implying removal the
-way `#deprecated` does:
+Both attributes attach a warning (`Warning [0014]`, `alert_<category>`) to an
+API — for `unsafe`, `experimental`, or project-specific categories — without
+implying removal the way `#deprecated` does. They differ in **scope**:
+
+- `#alert(category, "msg")` fires at **every** call site (same package, other
+  packages in the same module, and downstream modules).
+- `#internal(category, "msg")` fires only at call sites in **other modules**
+  (same-module callers stay silent — used by `moonbitlang/core` for
+  experimental stdlib APIs like `@v128`).
 
 ```mbt nocheck
 #alert(experimental, "parser API may change in 0.x")
 pub fn parse_v2(s : String) -> Ast { ... }
-// call sites warn: Warning (alert_experimental): parser API may change in 0.x
+// any call site warns: Warning (alert_experimental): parser API may change in 0.x
+
+#internal(experimental, "subject to breaking change without notice")
+pub fn low_level_op() -> Unit { ... }
+// external-module call sites warn: Warning (alert_experimental): ...
 ```
 
 Control per category via the package warn-list: warning name is
 `alert_<category>`, and `alert` addresses all categories (e.g.
 `warnings = "@alert-alert_unsafe"` in `moon.pkg` = all alerts fatal except
 `unsafe` disabled). Gotcha: `alert_unsafe` is **off by default** — an
-`#alert(unsafe, ...)` is silent until the consumer opts in; pick another
-category if you need the warning visible out of the box.
+`#alert(unsafe, ...)` or `#internal(unsafe, ...)` is silent until the consumer
+opts in; pick another category if you need the warning visible out of the box.
 
 ## Coverage-driven gap filling
 
-`moon coverage analyze` is what you reach for **after** `moon test` is green and you want to know which branches are still untested.
+`moon coverage analyze` runs tests with coverage instrumentation and reports
+results in one step — reach for it **after** `moon test` is green and you want
+to know which branches are still untested.
 
 ```bash
 moon coverage analyze -- -f summary                            # per-file %
@@ -177,10 +189,9 @@ moon coverage analyze -- -f caret -F path/to/file.mbt          # caret marks und
 ```
 
 Workflow:
-1. Run `moon test` to collect coverage.
-2. `moon coverage analyze -- -f summary` to find the lowest-coverage file.
-3. `moon coverage analyze -- -f caret -F <file>` to see which lines/branches.
-4. Add a black-box test through the public API that drives the missing branch. Avoid making something `pub` just to test it — that's an API regression dressed as test work.
+1. Run `moon coverage analyze -- -f summary` to collect coverage and find the lowest-coverage file.
+2. Run `moon coverage analyze -- -f caret -F <file>` to see which lines/branches are missed (or `moon coverage report -f caret -F <file>` to reuse data from `moon test --enable-coverage` without re-running tests).
+3. Add a black-box test through the public API that drives the missing branch. Avoid making something `pub` just to test it — that's an API regression dressed as test work.
 
 To exclude a function from coverage stats, use `#coverage.skip` — see `testing.md` ("Code coverage"; deprecated functions are excluded automatically).
 
@@ -279,7 +290,7 @@ readability checks across the touched file, not just the exact commented line:
   expression, or rename a trivial mutation. Inline them unless the helper
   enforces an invariant or names a real domain action.
 - Prefer labeled/optional arguments on constructor functions over `.with_*`
-  builder chains — `T::new(bg~, label?)`, not `T::new().with_bg(bg).with_label(l)`.
+  builder chains — `T(bg~, label?)`, not `T().with_bg(bg).with_label(l)`.
 - Prefer `ArrayView`/`BytesView`/`StringView` parameters over defensive
   `copy()`/`to_owned()` — document aliasing in the docstring instead of cloning,
   especially on hot paths.

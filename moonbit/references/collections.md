@@ -91,7 +91,7 @@ test "map literals and common operations" {
 
 ## View types
 
-Zero-copy, non-owning read-only slices created with `[:]` syntax. No allocation. Functions taking `String`/`Bytes`/`Array` also accept `*View` (implicit conversion).
+Zero-copy, non-owning read-only slices created with `[:]` syntax. No allocation. Functions taking `StringView`/`BytesView`/`ArrayView` also accept `String`/`Bytes`/`Array` (implicit conversion; the reverse requires `.to_owned()`).
 
 - `String` → `StringView` via `s[:]`, `s[start:end]`, `s[start:]`, `s[:end]`
 - `Bytes` → `BytesView` via `b[:]`, `b[start:end]`, etc.
@@ -108,7 +108,7 @@ Use views for:
 - Passing slices without allocation
 - Avoiding copies of large sequences
 
-Convert back with `.to_owned()` when you need ownership (works on all view types). Not `.to_string()` (display path) or `.to_array()` — see the `trim`/`StringView` gotcha in `language.md` and `strings-regex.md`.
+Convert back with `.to_owned()` when you need ownership (works on all view types). Not `.to_string()` (display path) or `.to_array()` — see the `trim`/`StringView` gotcha in `language.md`.
 
 
 ## Iterators: `Iter[T]` and `Iter2[A, B]`
@@ -132,7 +132,7 @@ priv struct Sensor {
 ///|
 fn Sensor::iter(self : Sensor) -> Iter[Byte] {
   let mut i = 0
-  Iter::new(() => if i < self.samples.length() {
+  Iter(() => if i < self.samples.length() {
     let b = self.samples[i]
     i += 1
     Some(b)

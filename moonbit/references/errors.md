@@ -118,7 +118,7 @@ pub(all) suberror ShareError {
 }
 
 ///|
-pub impl Show for ShareError with output(self, logger) {
+pub impl Show for ShareError with fn output(self, logger) {
   logger.write_string(
     match self {
       EmptyTitle => "The conversation title must not be empty."

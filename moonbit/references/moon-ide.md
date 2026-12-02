@@ -57,9 +57,9 @@ type String
   # ... more ...
 
 # Specific function
-$ moon ide doc "@buffer.new"
-package "moonbitlang/core/buffer"
-pub fn new(size_hint? : Int) -> Buffer
+$ moon ide doc "@env.get_env_var"
+package "moonbitlang/core/env"
+pub fn get_env_var(String) -> String?
 
 # Globbing
 $ moon ide doc "String::*rev*"

@@ -27,7 +27,7 @@ fn Rectangle::square(side : Double) -> Rectangle {
 
 ///|
 /// Show uses `output(self, logger)` for custom formatting — to_string() is derived from this
-pub impl Show for Rectangle with output(self, logger) {
+pub impl Show for Rectangle with fn output(self, logger) {
   logger.write_string("Rectangle(\{self.width}x\{self.height})")
 }
 
@@ -37,7 +37,7 @@ pub extend Rectangle with Show::{to_string, output}
 
 ///|
 priv trait Named {
-  name() -> String                            // no `self` parameter — not object-safe
+  fn name() -> String                         // no `self` parameter — not object-safe
 }
 
 ///|
@@ -54,7 +54,7 @@ fn[T : Show + Hash] describe(value : T) -> String {
 }
 
 ///|
-impl Hash for Rectangle with hash_combine(self, hasher) {
+impl Hash for Rectangle with fn hash_combine(self, hasher) {
   hasher..combine(self.width).combine(self.height)   // `..` only on non-final calls
 }
 ```
@@ -105,14 +105,14 @@ When you write `x.m(...)`:
 ```mbt check
 ///|
 priv trait Speaks {
-  say(Self) -> String
+  fn say(Self) -> String
 }
 
 ///|
 priv struct Robot {}
 
 ///|
-impl Speaks for Robot with say(_) {
+impl Speaks for Robot with fn say(_) {
   "trait impl"
 }
 
@@ -135,29 +135,29 @@ Inside a trait declaration, `Self` refers to the implementing type:
 
 ```mbt nocheck
 pub(open) trait Container {
-  empty() -> Self                              // constructor returning Self
-  push(Self, Int) -> Self
-  pop(Self) -> (Self, Int)?
+  fn empty() -> Self                           // constructor returning Self
+  fn push(Self, Int) -> Self
+  fn pop(Self) -> (Self, Int)?
 }
 ```
 
 ### Default trait methods (`= _`)
 
-Traits can supply default method bodies. The declaration uses the `= _` marker so readers see at-a-glance which methods have defaults; the body is provided in a separate `impl T with method(...) { ... }` block:
+Traits can supply default method bodies. The declaration uses the `= _` marker so readers see at-a-glance which methods have defaults; the body is provided in a separate `impl T with fn method(...) { ... }` block (`fn` is the canonical `moon fmt` spelling on v1.0.0-rc1; omitting `fn` still compiles and `moon fmt` inserts it):
 
 ```mbt nocheck
 pub(open) trait J {
-  f(Self) -> Unit
-  f_twice(Self) -> Unit = _                    // default body provided below
+  fn f(Self) -> Unit
+  fn f_twice(Self) -> Unit = _                 // default body provided below
 }
 
-impl J with f_twice(self) {
+impl J with fn f_twice(self) {
   self.f()
   self.f()
 }
 ```
 
-Implementers only need to provide `f` — `f_twice` is inherited. They may still override with `impl J for MyType with f_twice(...)` when the default isn't right.
+Implementers only need to provide `f` — `f_twice` is inherited. They may still override with `impl J for MyType with fn f_twice(...)` when the default isn't right.
 
 For traits where every method has a default, write `impl Trait for Type` (no method clause) to register the implementation and let the compiler verify all defaults apply. This also serves as a TODO marker.
 
@@ -173,17 +173,17 @@ When every method has a default, `impl Trait for Type` alone would inherit them 
 /// so an implementer must break the cycle by providing one explicitly.
 #must_implement_one
 pub(open) trait Measurable {
-  size(Self) -> Int = _
-  is_empty(Self) -> Bool = _
+  fn size(Self) -> Int = _
+  fn is_empty(Self) -> Bool = _
 }
 
 ///|
-impl Measurable with size(self) {
+impl Measurable with fn size(self) {
   if self.is_empty() { 0 } else { 1 }
 }
 
 ///|
-impl Measurable with is_empty(self) {
+impl Measurable with fn is_empty(self) {
   self.size() == 0
 }
 
@@ -191,7 +191,7 @@ impl Measurable with is_empty(self) {
 priv struct Payload {}
 
 ///|
-impl Measurable for Payload with size(_) {
+impl Measurable for Payload with fn size(_) {
   4                                           // satisfies the requirement
 }
 // impl Measurable for Payload               // ✗ ERROR [4206]: requires explicit
@@ -203,8 +203,8 @@ impl Measurable for Payload with size(_) {
 ### Trait inheritance
 
 ```mbt nocheck
-pub(open) trait Position { pos(Self) -> (Int, Int) }
-pub(open) trait Draw     { draw(Self, Int, Int) -> Unit }
+pub(open) trait Position { fn pos(Self) -> (Int, Int) }
+pub(open) trait Draw     { fn draw(Self, Int, Int) -> Unit }
 pub(open) trait Object: Position + Draw {}      // Object requires both
 
 pub fn[O : Object] render(obj : O) -> Unit {
@@ -226,18 +226,18 @@ Implementing the sub-trait requires implementing every super-trait too.
 
 - Abstract and readonly traits are **sealed**: `impl @pkg.Trait for MyType` outside the defining package is a compile error (`[4145]`). The author can rely on the closed set of impls.
 - An abstract trait still works outside through `pub fn[T : Trait]` functions exported by the defining package — callers just can't see or add methods.
-- **Trait impls have their own visibility, independent of the trait**: a non-`pub` `impl Trait for Type` is invisible outside — other packages get *"Type does not implement trait ... no `impl` is defined"* (`[4018]`). Write `pub impl Trait for Type with ...` when the conformance is part of your API.
+- **Trait impls have their own visibility, independent of the trait**: a non-`pub` `impl Trait for Type` is invisible outside — other packages get *"Type does not implement trait ... no `impl` is defined"* (`[4018]`). Write `pub impl Trait for Type with fn ...` when the conformance is part of your API.
 - Coherence: only the package of the *type* or the package of the *trait* may write `impl @pkg1.Trait for @pkg2.Type`.
 
 ```mbt nocheck
 // pkg base:
-pub trait Sealed { key(Self) -> Int }         // readonly: callable, not implementable outside
-pub impl Sealed for Int with key(self) { self }   // pub impl — visible to consumers
+pub trait Sealed { fn key(Self) -> Int }          // readonly: callable, not implementable outside
+pub impl Sealed for Int with fn key(self) { self } // pub impl — visible to consumers
 pub fn[T : Sealed] use_sealed(x : T) -> Int { x.key() }
 
 // pkg consumer:
 // @base.use_sealed(42)                       // ✓ OK — pub impl for Int is visible
-// impl @base.Sealed for MyType with key(_) { 0 }  // ✗ ERROR [4145]: sealed
+// impl @base.Sealed for MyType with fn key(_) { 0 }  // ✗ ERROR [4145]: sealed
 ```
 
 ### Trait objects (`&Trait`)
@@ -247,7 +247,7 @@ Runtime polymorphism: `t as &I` boxes a value with its `I` methods into an objec
 ```mbt check
 ///|
 pub(open) trait Animal {
-  speak(Self) -> String
+  fn speak(Self) -> String
 }
 
 ///|
@@ -257,12 +257,12 @@ priv struct Duck(String)
 priv struct Fox(String)
 
 ///|
-impl Animal for Duck with speak(self) {
+impl Animal for Duck with fn speak(self) {
   "\{self.0}: quack!"
 }
 
 ///|
-impl Animal for Fox with speak(_self) {
+impl Animal for Fox with fn speak(_self) {
   "What does the fox say?"
 }
 
@@ -301,7 +301,7 @@ test {
 }
 ```
 
-If your method name shadows one from the type's home package, the compiler emits a warning. Use this for local extensions / convenience methods. For genuine cross-package extension, use a free function or define a trait and `impl Trait for @otherpkg.Type` instead (covered in "Must-know gotchas").
+If your method name shadows one from the type's home package, the compiler emits a warning. Use this for local extensions / convenience methods. For genuine cross-package extension, use a free function or define a trait and `impl Trait for @otherpkg.Type` instead (covered in "Must-know gotchas" in `language.md`).
 
 ### Operator overloading
 
@@ -310,7 +310,7 @@ If your method name shadows one from the type's home package, the compiler emits
 priv struct Vector(Int, Int)
 
 ///|
-impl Add for Vector with add(self, other) {   // a `pub impl` would also need `pub extend` (0079)
+impl Add for Vector with fn add(self, other) {   // a `pub impl` would also need `pub extend` (0079)
   Vector(self.0 + other.0, self.1 + other.1)
 }
 
@@ -321,7 +321,7 @@ priv struct Person {
 }
 
 ///|
-impl Compare for Person with compare(self, other) {
+impl Compare for Person with fn compare(self, other) {
   self.age.compare(other.age)
 }
 

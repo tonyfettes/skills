@@ -1,10 +1,11 @@
 # MoonBit Strings & Regex
 
-`String`/`StringView` (immutable UTF-16, slicing safety), interpolation
-(`\{...}`, `<+`/`<?` streaming), multi-line strings, and regex
-(`re"..."` literals, `=~` matching). Split out of the former `strings-data.md` —
-Arrays/`Map`/`Iter`/views are in `collections.md`, `Bytes` in `bytes.md`,
-primitives in `language.md`.
+`String`/`StringView` (immutable UTF-16, UTF-16/UTF-8 indexing, length-major
+ordering), interpolation (`\{...}`, `<+`/`<?` streaming), multi-line strings,
+and regex (`re"..."` literals, `=~` matching). For `StringView` slicing/clamping
+and `trim` gotchas, see `language.md` and `collections.md`. Split out of the
+former `strings-data.md` — Arrays/`Map`/`Iter`/views are in `collections.md`,
+`Bytes` in `bytes.md`, primitives in `language.md`.
 
 ## String (immutable UTF-16)
 

@@ -67,7 +67,7 @@ pub fn Session::open(id : Int) -> Session { { id, secret: "internal" } }
 // let s : @base.Session = { id: 2, secret: "x" }  // ✗ cannot construct outside
 ```
 
-**Public cannot depend on `priv`** — `pub struct X(Inner)` (or `pub fn` signatures) referencing a `priv Inner` fails with `[4046] A public definition cannot depend on private type`. Default `struct` (no modifier) is already abstract to outside packages, so it works as the inner of a `pub` newtype. Only reach for `priv` when you want the type name itself completely unnameable from other packages — and in that case, drop `pub` on the wrapper too and export it via `pub fn X::new(...)` methods (the type becomes opaque in the `.mbti`).
+**Public cannot depend on `priv`** — `pub struct X(Inner)` (or `pub fn` signatures) referencing a `priv Inner` fails with `[4046] A public definition cannot depend on private type`. Default `struct` (no modifier) is already abstract to outside packages, so it works as the inner of a `pub` newtype. Only reach for `priv` when you want the type name itself completely unnameable from other packages — and in that case, drop `pub` on the wrapper too and export it via a custom constructor `pub fn X::X(...)` or factory functions (the type becomes opaque in the `.mbti`).
 
 ### Visibility design heuristics
 
@@ -321,7 +321,7 @@ Most types can auto-derive standard traits with a `#derive(...)` attribute line 
 | Trait | Enables |
 |---|---|
 | `Debug` | `debug_inspect()` for structural test/diagnostic output — the derivable default for your own data types. For interpolation of composed values use `\{Repr(value)}` |
-| `Show` | Specialized display strings (JSON, XML, user-facing text). Derive `Debug`, not `Show`, for debugging; write a manual `impl Show for T with output(self, logger) { ... }` only for genuine display formats |
+| `Show` | Specialized display strings (JSON, XML, user-facing text). Derive `Debug`, not `Show`, for debugging; write a manual `impl Show for T with fn output(self, logger) { ... }` only for genuine display formats |
 | `Eq` | `==`, `!=` |
 | `Compare` | `<`, `>`, `<=`, `>=` |
 | `ToJson` | `json_inspect()` for readable test output |
@@ -366,7 +366,7 @@ producer should have raised).
 
 The example uses `moonbitlang/core/async/process` (see `references/async.md`).
 
-```mbt
+```mbt nocheck
 // BAD: failure and absence collapse into "" — the caller cannot tell
 // "command failed" from "output was empty", and the error is swallowed.
 async fn git_output(dir : String, args : Array[String]) -> String {
@@ -395,8 +395,8 @@ The recurring shapes, with fixes:
   models, is `String?` — not `String` initialized to `""`. Same for `-1` ids
   and empty-array placeholders meaning "not loaded yet".
 - **Parameters**: an optional argument whose absence matters downstream is
-  `arg? : T?` (forward it with `arg?`), not `arg? : String = ""` re-detected
-  with `== ""` later.
+  `arg? : T` (already typed `T?` inside; forward it with `arg?`), not
+  `arg? : String = ""` re-detected with `== ""` later.
 - **Decoding JSON/protocol input**: a missing required field is a decode
   error — raise it. A missing optional field stays `None` and flows on as
   `T?`. Defaulting a required field with `.unwrap_or("")` silently converts
@@ -409,9 +409,11 @@ The recurring shapes, with fixes:
   the error or let it propagate (see `references/errors.md`).
 
 What this rule does NOT forbid: `""` as a genuine domain value (an empty
-document, a platform's empty executable suffix), and boundary validation that
+document, a platform's empty executable suffix), boundary validation that
 rejects empty input (`guard name.trim() != "" else { raise ... }`) — that is
-rejecting bad data, not encoding absence.
+rejecting bad data, not encoding absence — and raw `#external` C pointer types
+exposing `is_null()` directly instead of wrapping every FFI return in `Option`
+(see `ffi/c.md`).
 
 ---
 
@@ -422,26 +424,26 @@ Match expressions return values. Extensive patterns on arrays, structs, strings.
 
 ```mbt check
 ///|
-#warnings("-unused_value")
 test "pattern matching on Array, struct, StringView" {
   let arr : Array[Int] = [10, 20, 25, 30]
   match arr {
-    [] => ...                                        // empty
-    [single] => ...                                  // single element
+    [] => fail("unexpected empty")                   // empty
+    [single] => fail("unexpected single: \{single}") // single element
     [first, .. middle, rest] => {
       let _ : ArrayView[Int] = middle                // middle is ArrayView[Int]
       assert_true(first is 10 && middle is [20, 25] && rest is 30)
     }
   }
 
-  fn process_point(point : Point) -> Unit {
+  fn classify_point(point : Point) -> String {
     match point {
-      { x: 0, y: 0 } => ...
-      { x, y } if x == y => ...
-      { x, .. } if x < 0 => ...
-      ...
+      { x: 0, y: 0 } => "origin"
+      { x, y } if x == y => "diag"
+      { x, .. } if x < 0 => "left"
+      _ => "other"
     }
   }
+  assert_eq(classify_point({ x: 0, y: 0 }), "origin")
 
   fn is_palindrome(s : StringView) -> Bool {
     for rest = s {
@@ -452,6 +454,7 @@ test "pattern matching on Array, struct, StringView" {
       }
     }
   }
+  assert_true(is_palindrome("abba"))
 }
 ```
 

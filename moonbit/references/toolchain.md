@@ -152,14 +152,15 @@ calls from old scripts without checking the current `.mbti`.
 
 ### Shape of a script
 
-Scripts use normal MoonBit top-level blocks. Inline imports go at the top:
+Scripts use normal MoonBit top-level blocks. On moon 0.1.20261126 / moonc v1.0.0-rc1+, inline `import { ... }` blocks must live in a leading `---- ... ----` frontmatter at the top of the file (writing `import { ... }` outside frontmatter is error 3001; older toolchains used a bare top-level `import { ... }` block):
 
 ```moonbit
-///|
+----
 import {
   "package/name",
   "package/name/subpackage",
 }
+----
 
 ///|
 async fn main {
@@ -181,9 +182,9 @@ Import-block resolution rules (moon 0.1.20260716+):
   split out of `moonbitlang/parser` into its own module; import
   `"moonbitlang/moon_config"`, not `"moonbitlang/parser/moon_config"`.
 - `.mbt.md` single-file mode uses YAML front matter instead:
-  `moonbit:` → `deps:` (module: version map) and/or `import:`
-  (`- path: user/mod@ver/pkg`, `alias: name`). `moonbit.deps` and
-  `moonbit.import` are mutually exclusive with legacy whole-module import.
+  `moonbit:` → `import:` (`- path: user/mod@ver/pkg`, `alias: name`) and/or
+  `deps:` (module: version map). Prefer explicit `moonbit.import`; using `deps`
+  without `import` triggers legacy whole-module import (warns) — see `testing.md`.
 
 Run scripts with the native target when they use packages backed by native
 runtime or C FFI:
@@ -223,18 +224,18 @@ capability. The format may change — check `moonx --help` before relying on it.
 
 ## Library docs lookup
 
-**Do NOT use context7 for MoonBit packages** — MoonBit is not indexed there. Use these instead:
+**Do NOT use context7 for MoonBit packages** — MoonBit is not indexed there. Use these instead (see "API Lookup Rule" in `SKILL.md`):
 
 1. `moon ide doc <query>` — best for project-local / stdlib symbols (see `moon-ide.md`)
-2. `.mbti` files — API signatures of dependencies
-3. `~/.moon/registry/cache/<org>/<pkg>/<version>.zip` — extracted source for installed deps
+2. `${MOON_HOME:-$HOME/.moon}/lib/core/<pkg>/pkg.generated.mbti` — stdlib interfaces and source
+3. `moon fetch <owner>/<module>@<version>` — downloads plain, greppable source and `.mbti` into `.repos/` (fallback on older toolchains: `${MOON_HOME:-$HOME/.moon}/registry/cache/<owner>/<module>/<version>.zip`)
 4. mooncakes.io — browser search
 5. Library GitHub repo — when on mooncakes.io
 
 ## More
 
 - `project-config.md` — `moon.mod` / `moon.pkg` / `moon.work`, imports & aliases, `using` re-exports, conditional compilation, link config, warning control, pre-build commands
-- `moon-ide.md` — `moon ide` subcommand deep reference (goto-definition, find-references, tags, query syntax)
+- `moon-ide.md` — `moon ide` subcommand deep reference (`peek-def`, `workspace-symbols`, `find-references`, `hover`, `rename`, `analyze`, `doc` query syntax)
 - `testing.md` — testing methodology and coverage workflow (`--enable-coverage`, report formats, CI upload)
 - `publishing.md` — publishing to mooncakes.io and advanced dependency tooling
 - `ffi/wasm-component.md` — Wasm Component Model (WIT, wit-bindgen, wasm-tools, wasmtime)

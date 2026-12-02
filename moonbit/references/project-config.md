@@ -204,7 +204,7 @@ still accepted and rewritten by `moon fmt`.
 - In `_test.mbt` / `_wbtest.mbt` files, the package being tested is auto-imported
 
 Example:
-```mbt
+```mbt nocheck
 // After importing "username/hello/liba" in moon.pkg:
 fn main {
   println(@liba.hello())
@@ -249,7 +249,7 @@ When you need to translate internal helper results into public types, enforce pu
 
 The `moonbitlang/core` module is always available without adding it to
 `moon.mod` dependencies. Ordinary core packages still need explicit `moon.pkg`
-imports for package aliases such as `@utf8`, `@json`, or `@strconv`; add imports
+imports for package aliases such as `@utf8`, `@json`, or `@argparse`; add imports
 like `"moonbitlang/core/encoding/utf8"` when the compiler reports a missing or
 implicit core package. Both directions warn on moonc v0.10.16: naming `@json` /
 `@test.Test` / `@bench.T` without the import is `core_package_not_imported`
@@ -371,7 +371,9 @@ options(
     "native": {
       "cc": "gcc",
       "cc-flags": "-O2 -DMOONBIT",
-      "cc-link-flags": "-s"
+      "cc-link-flags": "-s",
+      "stub-cc-flags": "-DMY_LIB_STATIC",
+      "exports": ["hello"]
     }
   },
 )
@@ -390,8 +392,10 @@ warnings = "@alert-alert_unsafe"      // all alerts fatal, except category `unsa
 ```
 
 Prefixes: `-` disable, `+` enable, `@` enable and treat as error. Alerts
-(warning 14) fire on APIs marked `#internal(<category>, ...)`; control one
-category with `alert_<category>` or all at once with `alert`.
+(warning 14) fire on APIs marked `#alert(<category>, "msg")` (every caller,
+including same-package) or `#internal(<category>, "msg")` (callers in other
+modules), as well as `#visibility(...)`; control one category with
+`alert_<category>` or all at once with `alert`. See `refactoring.md`.
 
 Use the same values on the command line with `--warn-list`:
 

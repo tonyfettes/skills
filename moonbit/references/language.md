@@ -11,7 +11,7 @@ This file covers the core: gotchas, core facts, primitives, reference semantics,
 | Arrays, `Map`, views, spread, `Iter` | `collections.md` |
 | `Bytes`, byte containers, bitstring patterns | `bytes.md` |
 | Error handling (`suberror`, `raise`/`catch`/`noraise`, `raise?`, `try`) | `errors.md` |
-| Control flow (`for` / functional `loop` / `while`, pipes, loop invariants, `defer`) | `control-flow.md` |
+| Control flow (`for`, `for` state loops instead of functional `loop`, `while`, pipes, loop invariants, `defer`) | `control-flow.md` |
 | Methods, traits, trait objects, operator overloading | `traits-methods.md` |
 
 ---
@@ -99,23 +99,23 @@ pub struct Emit[Msg]((Msg) -> Cmd)
 // Call: emit(Increment)  — NOT (emit.0)(Increment)
 ```
 
-### No cross-package extension methods
+### No public cross-package extension methods
 
-You CANNOT define methods on types from other packages. `T::m` can only be defined in the package that owns `T`.
+You CANNOT define `pub` methods on types from other packages. `pub fn T::m` can only be defined in the package that owns `T`. (Package-private local methods on foreign types are allowed — see "Local methods on foreign types" in `traits-methods.md`.)
 
 ```mbt nocheck
-// ✗ ERROR — cannot define @gio.InputStream::on_line from outside @gio
+// ✗ ERROR — cannot define pub @gio.InputStream::on_line from outside @gio
 pub fn @gio.InputStream::on_line(...) { ... }
 ```
 
 Instead:
 - **Free function**: `pub fn on_line(stream : @gio.InputStream, ...)` — called as `@mypkg.on_line(stream, ...)`
 - **Trait impl**: define a trait in your package and `impl Trait for @gio.InputStream`
-- **Newtype wrapper**: `pub type MyStream @gio.InputStream` — then add methods on `MyStream`
+- **Newtype wrapper**: `pub struct MyStream(@gio.InputStream)` — then add methods on `MyStream`
 
 ### Module-level constants: `const PascalCase`
 
-Use `const PascalCase` for module-level compile-time constants. `const` requires an **uppercase** identifier and an immutable primitive type (numbers, `Char`, `Bool`, `String`); a collection is error 4143 and stays a lowercase top-level `let`:
+Use `const PascalCase` for module-level compile-time constants. `const` requires an **uppercase** identifier and an immutable primitive or `Regex` type (numbers, `Char`, `Bool`, `String`, `Regex`); a collection is error 4143 and stays a lowercase top-level `let`:
 
 ```mbt nocheck
 const DefaultScope : String = "read"                     // ✓ correct
@@ -288,7 +288,7 @@ Don't bother with an explicit alias if it matches the last path segment.
 - **Expression-oriented**: `if`, `match`, loops return values; the last expression is the return value.
 - **References by default**: Arrays/Maps/structs mutate via reference; use `Ref[T]` for primitive mutability.
 - **Top-level blocks** separated by `///|`. Generate code block-by-block. For blank lines inside a `{...}` block, add a comment line after the blank (comment text optional).
-- **Visibility**: `fn` is private by default. See "Access control" below.
+- **Visibility**: `fn` is private by default. See "Access control" in `types.md`.
 - **Naming**: `lower_snake` for values/functions; `UpperCamel` for types/enums; enum variants start `UpperCamel`.
 - **Packages**: No `import` in code files — call via `@alias.fn`. Configure imports in `moon.pkg`.
 - **Placeholders**: `...` is a valid placeholder for incomplete implementations.

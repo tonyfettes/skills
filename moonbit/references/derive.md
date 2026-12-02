@@ -6,7 +6,7 @@ Configuring auto-derived traits. For the bare list of derivable traits, see `typ
 
 - Write derives as an attribute line directly above the declaration (after any `///|` / doc comment): `#derive(Debug, Eq)` then `pub struct T { ... }`.
 - A trait `T` can be derived only if every field used in the type already implements `T`.
-- Always derive `Debug` and `Eq` on data types; add `ToJson` if you `json_inspect` them in tests. Reserve `Show` for genuine display formats via a manual `impl Show for T with output(...)`.
+- Always derive `Debug` and `Eq` on data types; add `ToJson` if you `json_inspect` them in tests. Reserve `Show` for genuine display formats via a manual `impl Show for T with fn output(...)`.
 - For `FromJson` / `ToJson` arguments more advanced than `style`, `rename_fields`, and per-field `rename`, **manually implement the trait** — not the old `repr` / `case_repr` / `default` / `rename_all` arguments.
 - On a non-`priv` type every derive warns `implicit_impl_as_method` (0079) until you add `extend` lines — see below.
 
@@ -81,23 +81,23 @@ enum DeriveDefaultEnum {
 
 ### Enum encoding styles
 
-You **must** pick one with `style="legacy"` or `style="flat"`. Considering:
+Omitting `style` defaults to `style="flat"`. Specify `style="flat"` or `style="legacy"` explicitly when pinning a wire format. Considering:
 
 ```mbt nocheck
 enum E {
   One
   Uniform(Int)
-  Axes(x~: Int, y~: Int)
+  Axes(x~ : Int, y~ : Int)
 }
 ```
 
-| Variant | `style="legacy"` | `style="flat"` |
+| Variant | `style="legacy"` | `style="flat"` (default) |
 |---|---|---|
 | `E::One` | `{"$tag": "One"}` | `"One"` |
 | `E::Uniform(2)` | `{"$tag": "Uniform", "0": 2}` | `["Uniform", 2]` |
-| `E::Axes(x=-1, y=1)` | `{"$tag": "Axes", "x": -1, "y": 1}` | `["Axes", -1, 1]` |
+| `E::Axes(x=-1, y=1)` | `{"$tag": "Axes", "x": -1, "y": 1}` | `["Axes", {"x": -1, "y": 1}]` |
 
-Pick `flat` for compact output; pick `legacy` when consumers expect tagged objects.
+Pick `flat` (the default) for compact output; pick `legacy` when consumers expect tagged objects.
 
 ### `Option[T]` direct-field rule
 
@@ -150,4 +150,4 @@ struct JsonTest3 {
 - You need a layout that's neither `legacy` nor `flat` (e.g. internally-tagged objects).
 - You need what the old `repr` / `case_repr` / `default` / `rename_all` arguments did.
 
-`impl ToJson for MyType with to_json(self) { ... }` and `impl FromJson for MyType with from_json(json) { ... }` are usually clearer than fighting the derive macro.
+`impl ToJson for MyType with fn to_json(self) { ... }` and `impl FromJson for MyType with fn from_json(json) { ... }` are usually clearer than fighting the derive macro.

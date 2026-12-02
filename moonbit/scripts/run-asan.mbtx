@@ -1,3 +1,16 @@
+----
+import {
+  "moonbitlang/async",
+  "moonbitlang/async/process",
+  "moonbitlang/async/fs",
+  "moonbitlang/x/path",
+  "moonbitlang/moon_config",
+  "moonbitlang/core/argparse",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+}
+----
+
 // Run MoonBit native tests with AddressSanitizer.
 //
 // Patches `link.native` in each specified moon.pkg with ASan flags (only the
@@ -13,52 +26,38 @@
 //     --pkg moon.pkg \
 //     --pkg main/moon.pkg
 
-///|
-import {
-  "moonbitlang/async",
-  "moonbitlang/async/process",
-  "moonbitlang/async/fs",
-  "moonbitlang/x/path",
-  "moonbitlang/x/sys",
-  "moonbitlang/moon_config",
-  "moonbitlang/core/argparse",
-  "moonbitlang/core/env",
-  "moonbitlang/core/json",
-}
-
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
 ///|
-let asan_compile_flags : String = "-g -fsanitize=address -fno-omit-frame-pointer"
+const AsanCompileFlags : String = "-g -fsanitize=address -fno-omit-frame-pointer"
 
 // ---------------------------------------------------------------------------
-// AST → JSON conversion
+// moon_config Expr → JSON conversion
 // ---------------------------------------------------------------------------
 
 ///|
-/// Convert moon_config Ast to plain Json (strip location info).
-fn ast_to_json(ast : @moon_config.Ast) -> Json {
-  match ast {
-    Null(..) => Json::null()
-    Bool(value, ..) => Json::boolean(value)
-    Str(str, ..) => Json::string(str)
-    Float(float, ..) =>
-      // Integer literals in moon.pkg (e.g. "123"). Try parsing as JSON number.
-      @json.parse(float) catch {
-        _ => Json::string(float)
-      }
-    Arr(content, ..) => Json::array(content.to_array().map(ast_to_json))
-    Obj(fields, ..) => {
-      let obj : Map[String, Json] = Map([])
-      for field in fields {
-        let (k, v) = field
-        obj[k] = ast_to_json(v)
-      }
-      Json::object(obj)
-    }
+/// Convert a moon_config Expr to plain Json (stripping location info).
+fn expr_to_json(expr : @moon_config.Expr) -> Json {
+  match expr {
+    Bool(value~, ..) => Json::boolean(value)
+    Int(repr~, ..) => @json.parse(repr) catch { _ => Json::string(repr) }
+    String(str~, ..) => Json::string(str)
+    Array(items~, ..) => Json::array(items.map(expr_to_json))
+    Map(fields~, ..) => fields_to_json(fields)
+    Apply(args~, ..) => fields_to_json(args)
+    Hole(_) => Json::null()
   }
+}
+
+///|
+fn fields_to_json(fields : Array[@moon_config.Field]) -> Json {
+  let obj : Map[String, Json] = Map([])
+  for field in fields {
+    obj[field.key] = expr_to_json(field.value)
+  }
+  Json::object(obj)
 }
 
 // ---------------------------------------------------------------------------
@@ -66,7 +65,7 @@ fn ast_to_json(ast : @moon_config.Ast) -> Json {
 // ---------------------------------------------------------------------------
 
 ///|
-struct AsanConfig {
+priv struct AsanConfig {
   cc : String
   cc_flags : String
   stub_cc_flags : String? // Some → override entirely (Windows); None → append
@@ -116,15 +115,13 @@ async fn check_system_asan(cc : String) -> Bool {
 async fn get_asan_config() -> AsanConfig {
   if @async.platform is MacOS {
     // Prefer Homebrew LLVM (supports LSan)
-    match find_brew_clang() {
-      Some(clang) =>
-        return {
-          cc: clang,
-          cc_flags: asan_compile_flags,
-          stub_cc_flags: None,
-          detect_leaks: "1",
-        }
-      None => ()
+    if find_brew_clang() is Some(clang) {
+      return {
+        cc: clang,
+        cc_flags: AsanCompileFlags,
+        stub_cc_flags: None,
+        detect_leaks: "1",
+      }
     }
     // Fall back to system clang (Xcode 15+, ASan only, no LSan)
     let cc = match @process.collect_stdout("which", ["cc"]) {
@@ -134,7 +131,7 @@ async fn get_asan_config() -> AsanConfig {
     if check_system_asan(cc) {
       return {
         cc,
-        cc_flags: asan_compile_flags,
+        cc_flags: AsanCompileFlags,
         stub_cc_flags: None,
         detect_leaks: "0",
       }
@@ -142,19 +139,13 @@ async fn get_asan_config() -> AsanConfig {
     println(
       "Error: No ASan-capable compiler found. Install Homebrew LLVM: brew install llvm",
     )
-    @sys.exit(1)
-    panic()
+    @env.exit(1)
   } else if @async.platform is Linux {
     let cc = match @process.collect_stdout("which", ["cc"]) {
       (0, out) => out.text().trim_end().to_owned()
       _ => "gcc"
     }
-    {
-      cc,
-      cc_flags: asan_compile_flags,
-      stub_cc_flags: None,
-      detect_leaks: "1",
-    }
+    { cc, cc_flags: AsanCompileFlags, stub_cc_flags: None, detect_leaks: "1", }
   } else {
     // Windows
     {
@@ -195,20 +186,40 @@ async fn resolve_pkg_path(repo_root : String, pkg_arg : String) -> String {
   if @fs.exists(legacy[:]) {
     println("  Found legacy moon.pkg.json; run `moon fmt` to migrate it first.")
   }
-  @sys.exit(1)
-  panic()
+  @env.exit(1)
+}
+
+///|
+fn is_executable_pkg(ast : @moon_config.Ast) -> Bool {
+  for stmt in @moon_config.find_statements(ast, "pkgtype").0 {
+    if stmt is Expr(Apply(args~, ..)) &&
+      @moon_config.find_field(args, "kind")
+      is Some(String(str="executable", ..)) {
+      return true
+    }
+  }
+  // Deprecated spellings of `pkgtype(kind: "executable")`
+  if @moon_config.find_field_in_options(ast, "is-main")
+    is Some(Bool(value=true, ..)) {
+    return true
+  }
+  if @moon_config.find_field_in_options(ast, "is_main")
+    is Some(Bool(value=true, ..)) {
+    return true
+  }
+  for stmt in @moon_config.find_statements(ast, "is_main").0 {
+    if stmt is Assign({ value: Bool(value=true, ..), .. }) {
+      return true
+    }
+  }
+  false
 }
 
 ///|
 /// Check if a package is an entry package (executable or has tests).
 /// Only entry packages get cc-flags and cc-link-flags patched.
-async fn is_entry_package(fields : Map[String, Json], pkg_dir : String) -> Bool {
-  if fields.get("pkgtype") is Some(Object(pkgtype)) &&
-    pkgtype.get("kind") is Some(String("executable")) {
-    return true
-  }
-  // Deprecated spellings of `pkgtype(kind: "executable")`
-  if fields.get("is-main") is Some(True) || fields.get("is_main") is Some(True) {
+async fn is_entry_package(ast : @moon_config.Ast, pkg_dir : String) -> Bool {
+  if is_executable_pkg(ast) {
     return true
   }
   let entries = @fs.readdir(pkg_dir[:])
@@ -237,28 +248,27 @@ fn append_flags(
   key : String,
   flags : String,
 ) -> Unit {
-  native[key] = match native.get(key) {
-    Some(String(existing)) if existing != "" =>
-      Json::string("\{existing} \{flags}")
-    _ => Json::string(flags)
+  native[key] = if native.get(key) is Some(String(existing)) && existing != "" {
+    Json::string("\{existing} \{flags}")
+  } else {
+    Json::string(flags)
   }
 }
 
 ///|
 /// Patch a `link` object with ASan flags.
-/// Always patches stub-cc-flags. Only patches cc-flags on entry packages.
+/// Always patches stub-cc-flags. Only patches cc-flags and cc-link-flags on entry packages.
 fn patch_link(
   link : Map[String, Json],
   asan : AsanConfig,
   is_entry : Bool,
 ) -> Map[String, Json] {
-  let native : Map[String, Json] = match link.get("native") {
-    Some(Object(native)) => native
-    _ => {
-      let native : Map[String, Json] = Map([])
-      link["native"] = Json::object(native)
-      native
-    }
+  let native : Map[String, Json] = if link.get("native") is Some(Object(native)) {
+    native
+  } else {
+    let native : Map[String, Json] = Map([])
+    link["native"] = Json::object(native)
+    native
   }
   // cc-flags: entry packages only (instruments MoonBit-generated C).
   // cc-link-flags: ensure the ASan runtime is linked (required when stubs
@@ -268,10 +278,11 @@ fn patch_link(
     append_flags(native, "cc-link-flags", "-fsanitize=address")
   }
   // stub-cc-flags: all packages (instruments C stub files)
-  match asan.stub_cc_flags {
+  if asan.stub_cc_flags is Some(flags) {
     // Windows: override entirely
-    Some(flags) => native["stub-cc-flags"] = Json::string(flags)
-    None => append_flags(native, "stub-cc-flags", asan_compile_flags)
+    native["stub-cc-flags"] = Json::string(flags)
+  } else {
+    append_flags(native, "stub-cc-flags", AsanCompileFlags)
   }
   link
 }
@@ -285,36 +296,31 @@ async fn patch_pkg(
   content : String,
   asan : AsanConfig,
 ) -> (String, Bool) {
-  let (ast, reports) = @moon_config.parse_moon_pkg(content, name=path)
-  for report in reports {
+  let parsed = @moon_config.parse_moon_pkg(content, name=path)
+  for report in parsed.diagnostics.warnings {
     println("Warning: \{report}")
   }
-  guard ast is Obj(entries, ..) else {
-    fail("\{path}: unexpected moon.pkg shape")
+  for report in parsed.diagnostics.errors {
+    println("Warning: \{report}")
   }
-  // `options(...)` entries are flattened to the top level by the parser.
-  let fields : Map[String, Json] = Map([])
-  let mut link_ast : @moon_config.Ast? = None
-  for entry in entries {
-    let (key, value) = entry
-    fields[key] = ast_to_json(value)
-    if key == "link" {
-      link_ast = Some(value)
-    }
-  }
+  let ast = parsed.ast
   let pkg_dir = @path.Path(path).dirname().to_string()
-  let is_entry = is_entry_package(fields, pkg_dir)
-  let link : Map[String, Json] = match fields.get("link") {
-    None => Map([])
-    Some(Object(link)) => link
-    Some(_) =>
+  let is_entry = is_entry_package(ast, pkg_dir)
+  let link_expr = @moon_config.find_field_in_options(ast, "link")
+  let link : Map[String, Json] = if link_expr is Some(expr) {
+    if expr_to_json(expr) is Object(map) {
+      map
+    } else {
       fail(
         "\{path}: boolean `link` is deprecated; migrate to `pkgtype(kind: \"foreign_library\")` first",
       )
+    }
+  } else {
+    Map([])
   }
   let patched = Json::object(patch_link(link, asan, is_entry)).stringify()
-  let text = if link_ast is Some(value) {
-    let loc = value.loc()
+  let text = if link_expr is Some(expr) {
+    let loc = expr.loc()
     "\{content[:loc.start.cnum]}\{patched}\{content[loc.end.cnum:]}"
   } else {
     let options_at = if content.has_prefix("options(") {
@@ -322,15 +328,12 @@ async fn patch_pkg(
     } else {
       content.find("\noptions(").map(i => i + 1)
     }
-    match options_at {
-      Some(at) => {
-        let split = at + "options(".length()
-        "\{content[:split]}\n  link: \{patched},\{content[split:]}"
-      }
-      None => {
-        let sep = if content.has_suffix("\n") { "" } else { "\n" }
-        "\{content}\{sep}\noptions(\n  link: \{patched},\n)\n"
-      }
+    if options_at is Some(at) {
+      let split = at + "options(".length()
+      "\{content[:split]}\n  link: \{patched},\{content[split:]}"
+    } else {
+      let sep = if content.has_suffix("\n") { "" } else { "\n" }
+      "\{content}\{sep}\noptions(\n  link: \{patched},\n)\n"
     }
   }
   (text, is_entry)
@@ -341,7 +344,7 @@ async fn patch_pkg(
 // ---------------------------------------------------------------------------
 
 ///|
-struct Snapshot {
+priv struct Snapshot {
   path : String
   content : String
 }
@@ -434,27 +437,23 @@ async fn main {
   let matches = cmd.parse() catch {
     _ => {
       println("Error: failed to parse arguments")
-      @sys.exit(1)
-      panic()
+      @env.exit(1)
     }
   }
-  let repo_root = match matches.values.get("repo-root") {
-    Some(vals) if vals.length() > 0 => @fs.realpath(vals[0][:])
-    _ => {
-      println("Error: --repo-root is required")
-      @sys.exit(1)
-      panic()
-    }
+  let repo_root = if matches.values.get("repo-root") is Some(vals) &&
+    vals.length() > 0 {
+    @fs.realpath(vals[0][:])
+  } else {
+    println("Error: --repo-root is required")
+    @env.exit(1)
   }
-  let pkg_args = match matches.values.get("pkg") {
-    Some(vals) if vals.length() > 0 => vals
-    _ => {
-      println(
-        "Error: No --pkg arguments provided. Specify at least one moon.pkg.",
-      )
-      @sys.exit(1)
-      panic()
-    }
+  let pkg_args = if matches.values.get("pkg") is Some(vals) && vals.length() > 0 {
+    vals
+  } else {
+    println(
+      "Error: No --pkg arguments provided. Specify at least one moon.pkg.",
+    )
+    @env.exit(1)
   }
   let no_disable_mimalloc = matches.flags
     .get("no-disable-mimalloc")
@@ -463,7 +462,7 @@ async fn main {
   // ---- Validate ----
   if !@fs.exists(repo_root[:]) {
     println("Error: --repo-root is not a directory: \{repo_root}")
-    @sys.exit(1)
+    @env.exit(1)
   }
   let mod_file = @path.Path(repo_root).join(@path.Path("moon.mod")).to_string()
   if !@fs.exists(mod_file[:]) {
@@ -478,7 +477,7 @@ async fn main {
   for arg in pkg_args {
     let path = resolve_pkg_path(repo_root, arg)
     if !seen.contains(path) {
-      seen.add(path)
+      seen.insert(path)
       pkg_paths.push(path)
     }
   }
@@ -512,5 +511,5 @@ async fn main {
       1
     }
   }
-  @sys.exit(exit_code)
+  @env.exit(exit_code)
 }

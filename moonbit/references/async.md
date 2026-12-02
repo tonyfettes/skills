@@ -22,21 +22,21 @@ native-only (`raw_fd`, and the bundled examples).
 
 Discover the API before coding: after `moon add moonbitlang/async@<version>`,
 explore it with `moon ide doc "@async"` (and subpackages like
-`moon ide doc "@async/stdio"`). For exact signatures, read the pinned version's
-`pkg.generated.mbti` under `${MOON_HOME}/registry/cache/moonbitlang/async/<version>.zip`
-(see the "API Lookup Rule" in `SKILL.md`). Subpackages — `@async` (tasks,
-timers, cancellation), `@async/aqueue`, `@async/fs`, `@async/stdio`,
+`moon ide doc "@async/stdio"`). For exact signatures, fetch the pinned version
+with `moon fetch moonbitlang/async@<version>` and read `pkg.generated.mbti`
+under `.repos/moonbitlang/async/<version>/` (or fall back to the registry cache
+archive `${MOON_HOME}/registry/cache/moonbitlang/async/<version>.zip` on older
+toolchains — see the "API Lookup Rule" in `SKILL.md`). Subpackages — `@async`
+(tasks, timers, cancellation), `@async/aqueue`, `@async/fs`, `@async/stdio`,
 `@async/websocket`, … — must each be imported separately in `moon.pkg`.
 
 1. Add the dependency and pin the native target in `moon.mod`:
    ```
+   preferred_target = "native"
+
    import {
      "moonbitlang/async@0.22.9",
    }
-
-   options(
-     "preferred-target": "native",
-   )
    ```
 2. In the executable's `moon.pkg`, mark it executable, restrict to native, and
    import what you need:
@@ -90,7 +90,7 @@ operation. Register the `defer` at the start of the spawned closure:
     defer server.close()
     server.run_forever(handler)
   }
-  exercise(server.addr)
+  exercise(server.addr())
 }
 ```
 
@@ -124,7 +124,7 @@ import {
 Async tests run in parallel by default. Avoid shared ports, files, environment
 variables, and global mutable state unless each test isolates its resources.
 Run with `moon test --target native` unless `moon.mod` sets
-`"preferred-target": "native"`.
+`preferred_target = "native"`.
 
 ## Don't swallow all async errors
 

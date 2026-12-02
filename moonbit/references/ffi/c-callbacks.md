@@ -21,13 +21,13 @@ void register_callback(void (*callback)(void*), void *data);
 
 ```moonbit
 #borrow(closure)          // C calls it during this call only; `#owned` if C keeps it
-extern "c" fn register_callback_ffi(
+extern "c" fn c_register_callback(
   call_closure : FuncRef[(() -> Unit) -> Unit],
   closure : () -> Unit,
 ) = "register_callback"
 
 pub fn register_callback(callback : () -> Unit) -> Unit {
-  register_callback_ffi(f => f(), callback)
+  c_register_callback(f => f(), callback)
 }
 ```
 
@@ -46,13 +46,13 @@ pub fn register_callback(callback : () -> Unit) -> Unit {
 ```moonbit
 // C signature: void process_items(int (*callback)(void*, int), void *data);
 #borrow(closure)
-extern "c" fn process_items_ffi(
+extern "c" fn c_process_items(
   call_closure : FuncRef[((Int) -> Int, Int) -> Int],
   closure : (Int) -> Int,
 ) = "process_items"
 
 pub fn process_items(callback : (Int) -> Int) -> Unit {
-  process_items_ffi((f, x) => f(x), callback)
+  c_process_items((f, x) => f(x), callback)
 }
 ```
 
@@ -74,10 +74,17 @@ void (*signal(int sig, void (*func)(int)))(int);
 **MoonBit side:**
 
 ```moonbit
-pub extern "c" fn signal(
+extern "c" fn moonbit_signal(
   signal : Int,
-  callback : FuncRef[(Int) -> Unit]
+  callback : FuncRef[(Int) -> Unit],
 ) -> FuncRef[(Int) -> Unit] = "moonbit_signal"
+
+pub fn signal(
+  sig : Int,
+  callback : FuncRef[(Int) -> Unit],
+) -> FuncRef[(Int) -> Unit] {
+  moonbit_signal(sig, callback)
+}
 ```
 
 Use `FuncRef` for plain function references; use the closure-as-callback pattern

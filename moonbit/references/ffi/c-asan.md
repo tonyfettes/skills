@@ -81,11 +81,12 @@ migrate to `pkgtype(kind: "foreign_library")` first:
 
 | Field | How it's patched | Why |
 |---|---|---|
-| `cc-flags` | **Append** `-g -fsanitize=address -fno-omit-frame-pointer` to existing value | Instruments MoonBit-generated C code (preserves existing `-I`, `-D` flags) |
-| `stub-cc-flags` | **Append** the same flags to existing value | Instruments C stub files (preserves `-I`, `-D` flags and build variables) |
+| `cc-flags` | **Append** `-g -fsanitize=address -fno-omit-frame-pointer` (Windows: `/Z7 /fsanitize=address`) to existing value | Instruments MoonBit-generated C code (preserves existing `-I`, `-D` flags) |
+| `cc-link-flags` | **Append** `-fsanitize=address` on entry packages | Ensures the ASan runtime is linked into the test/executable binary |
+| `stub-cc-flags` | **Append** the compile flags on Unix; **override** with `/Z7 /fsanitize=address` on Windows | Instruments C stub files (preserves existing `-I`, `-D` flags on Unix) |
 
 Patch `stub-cc-flags` on all packages with `native-stub` (unconditionally safe to
-patch all packages). Patch `cc-flags` on all entry packages (executable or test).
+patch all packages). Patch `cc-flags` and `cc-link-flags` on all entry packages (executable or test).
 By hand, the fields live at `options(link: { "native": { ... } })`.
 
 ### Environment variables

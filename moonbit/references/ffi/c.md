@@ -51,12 +51,10 @@ Follow these 4 phases in order.
 
 Set up `moon.mod` and `moon.pkg` for native compilation.
 
-**Module (`moon.mod`):** set `"preferred-target": "native"` so that `moon build`/`test`/`run` default to native:
+**Module (`moon.mod`):** set `preferred_target = "native"` so that `moon build`/`test`/`run` default to native:
 
 ```
-options(
-  "preferred-target": "native"
-)
+preferred_target = "native"
 ```
 
 **Package (`moon.pkg`):**
@@ -222,7 +220,7 @@ moonbit_bytes_t moonbit_get_name(void *handle) {
 // Requires import "moonbitlang/core/encoding/utf8" in moon.pkg
 ///|
 pub fn get_name(handle : Handle) -> String {
-  @utf8.decode_lossy(get_name_ffi(handle))
+  @utf8.decode_lossy(moonbit_get_name(handle))
 }
 ```
 
@@ -259,17 +257,18 @@ int32_t moonbit_foo_new(MoonBitFoo **out, /* ... args ... */) {
 
 ```mbt nocheck
 ///|
-extern "c" fn foo_new_ffi(out : Ref[Foo], /* args */) -> Int
+#borrow(out)
+extern "c" fn moonbit_foo_new(out : Ref[Foo], /* args */) -> Int = "moonbit_foo_new"
 
 ///|
-pub fn Foo::new(/* args */) -> Foo? {
-  let out = Ref(placeholder_ffi())         // placeholder_ffi() returns a valid-but-empty Foo
-  let code = foo_new_ffi(out, /* args */)
+pub fn Foo::create(/* args */) -> Foo? {
+  let out = Ref(moonbit_foo_placeholder()) // returns a valid-but-empty Foo
+  let code = moonbit_foo_new(out, /* args */)
   if code == 0 { Some(out.val) } else { None }
 }
 ```
 
-You need a `placeholder_ffi()` that returns a valid-but-empty external object for `Ref` initialization.
+You need a `moonbit_foo_placeholder()` that returns a valid-but-empty external object for `Ref` initialization.
 
 #### `moonbit.h` core API
 
@@ -305,7 +304,7 @@ struct Node(Bytes)        // small value struct
 
 ```mbt nocheck
 ///|
-pub fn Parser::new() -> Parser {
+pub fn Parser::create() -> Parser {
   ts_parser_new()
 }
 
@@ -366,7 +365,7 @@ The `run-asan.mbtx` script lives under the skill's `scripts/` directory. See `c-
 
 1. **`#borrow` when C stores the pointer.** GC may collect the object while C holds a stale reference. Only borrow for call-scoped access.
 
-2. **Forgetting `moonbit_decref` on owned parameters.** Every non-borrowed, non-primitive parameter transfers ownership to C. Missing decrefs leak memory.
+2. **Forgetting `moonbit_decref` on `#owned` parameters.** Every `#owned` non-primitive parameter transfers ownership to C (leaving a pointer-typed parameter unannotated is compile error `unannotated_ffi`, 0055). Missing decrefs leak memory.
 
 3. **Calling `free()` on external object containers.** The GC manages the container. Finalizers must only release the inner C resource.
 
@@ -382,7 +381,7 @@ The `run-asan.mbtx` script lives under the skill's `scripts/` directory. See `c-
 
 9. **Hand-rolling String↔Bytes/C-string conversion.** Do not write manual byte loops (`c.to_int() & 0xff`, custom `cstr` helpers) or C-side conversion helpers — always use `moonbitlang/core/encoding/utf8` for String↔Bytes at FFI boundaries.
 
-10. **Stringly-typed wrapper APIs.** Safe wrappers should return domain types (enums/structs), not `String` or tuples. A nullable C pointer type should expose `is_null()` on the pointer type itself rather than wrapping every return in `Option`. Don't prefix extern binding names with `ffi_` — name raw externs after the C symbol and keep them private.
+10. **Stringly-typed wrapper APIs.** Safe wrappers should return domain types (enums/structs), not `String` or tuples. For raw `#external` C pointer types, expose `is_null()` on the pointer type itself rather than wrapping every return in `Option` (an intentional FFI exception to the general `Option`-for-absence rule in `types.md`; GC-managed external objects still return `T?` via the `Ref[T]` pattern above). Don't prefix or suffix extern binding names with `ffi_` / `_ffi` — name raw externs after the C symbol and keep them private.
 
 11. **Reaching for runtime `dlopen`/`dlsym` to dodge link problems.** Loading symbols at runtime instead of `link.native` config is situational — legitimate for genuinely optional dependencies, wrong as a workaround for a toolchain limitation (e.g. tcc lacking `-framework` support in debug `moon test`). Before converting an existing link-config approach to `dlopen`, discuss with the user; prefer fixing or scoping the dev loop (e.g. release-mode tests) instead.
 

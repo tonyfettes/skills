@@ -55,7 +55,7 @@ test "mutable byte storage" {
 
   let buf = Buffer()
   buf.write_byte(b'h')
-  buf.write_bytes(b"i!")
+  buf.write_bytesview(b"i!")
   let out : Bytes = buf.contents()
   assert_true(out is b"hi!")
 }
