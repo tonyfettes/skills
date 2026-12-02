@@ -289,9 +289,15 @@ test "trait objects" {
 
 So traits with constructors (`empty() -> Self`) or binary methods (`op_equal(Self, Self) -> Bool`) are not object-safe — use generics with trait bounds (`fn[T : Trait]`) for those instead. Generic bounds are static dispatch (no boxing); reach for `&Trait` only when you genuinely need heterogeneous collections or runtime substitution.
 
-### Local methods on foreign types
+### Cross-package methods vs local methods on foreign types
 
-You **cannot** add a `pub` method to a type from another package. But you **can** add a *private* method on a foreign type, scoped to your current package:
+You **cannot** add a `pub` method to a type from another package (`pub fn @gio.InputStream::on_line(...)` is a compile error). For cross-package APIs, choose one of:
+
+- **Free function**: `pub fn on_line(stream : @gio.InputStream, ...)` — called as `@mypkg.on_line(stream, ...)`
+- **Trait impl**: define a trait in your package and `impl Trait for @gio.InputStream`
+- **Newtype wrapper**: `pub struct MyStream(@gio.InputStream)` — then add methods on `MyStream`
+
+You **can**, however, add a **private** local method on a foreign type, scoped to your current package:
 
 ```mbt nocheck
 fn Int::squared_plus(self : Int) -> Int { self * self + self }    // private, current package only
@@ -301,7 +307,7 @@ test {
 }
 ```
 
-If your method name shadows one from the type's home package, the compiler emits a warning. Use this for local extensions / convenience methods. For genuine cross-package extension, use a free function or define a trait and `impl Trait for @otherpkg.Type` instead (covered in "Must-know gotchas" in `language.md`).
+If your method name shadows one from the type's home package, the compiler emits a warning. Use this for local convenience methods or adapting a writer type to `<+` streaming (see `strings-regex.md`).
 
 ### Operator overloading
 

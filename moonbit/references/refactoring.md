@@ -2,9 +2,9 @@
 
 Patterns for evolving MoonBit code without breaking callers: package splits,
 migration shims for published APIs, coverage-driven gap filling, and
-readability refactors. All assume you've already read the SKILL.md "Refactor
-(Behavior Preserving)" playbook and use `moon ide rename` / `find-references` /
-`outline` for navigation (see `moon-ide.md`).
+readability refactors. All assume you follow the `SKILL.md` standard execution
+loop and use `moon ide rename` / `find-references` / `outline` for navigation
+(see `moon-ide.md`).
 
 ## Splitting a package
 

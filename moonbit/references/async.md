@@ -1,9 +1,10 @@
 # MoonBit Async (`moonbitlang/async`, `moonbitlang/core/async`)
 
 Runtime setup, structured concurrency, async tests, cancellation-safe cleanup,
-and pipeline backpressure. Language-level basics live elsewhere: the `async`
-prefix / no-`await` rule and implicit raising in `language.md` and `errors.md`;
-`defer` itself in `control-flow.md`.
+and pipeline backpressure. MoonBit has no `await` keyword — async functions and
+tests use the `async` prefix (`[pub] async fn ...`, `async test ...`) and raise
+implicitly (add `noraise` only when non-raising; see `errors.md`). `defer`
+semantics live in `control-flow.md`.
 
 There are two libraries with the same design. `moonbitlang/async` is the
 registry package this file mostly describes. `moonbitlang/core/async` is its

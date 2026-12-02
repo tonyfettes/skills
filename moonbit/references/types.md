@@ -289,7 +289,7 @@ feature. Define types at toplevel.
 
 ### Newtype / tuple-struct
 
-Single-field structs with positional syntax. Access via `.0`, `.1`, etc.
+Prefer a tuple struct for a newtype that wraps a single existing type (over a single-variant enum or single-field named struct, unless an API or matching shape requires otherwise). Access positional fields via `.0`, `.1`, etc. — NOT `._`. Single-field tuple structs wrapping a closure are directly callable (`h("hello")`, not `(h.0)("hello")`):
 
 ```mbt check
 ///|

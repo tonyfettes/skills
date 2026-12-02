@@ -1,20 +1,49 @@
 # MoonBit Strings & Regex
 
-`String`/`StringView` (immutable UTF-16, UTF-16/UTF-8 indexing, length-major
-ordering), interpolation (`\{...}`, `<+`/`<?` streaming), multi-line strings,
-and regex (`re"..."` literals, `=~` matching). For `StringView` slicing/clamping
-and `trim` gotchas, see `language.md` and `collections.md`. Split out of the
-former `strings-data.md` — Arrays/`Map`/`Iter`/views are in `collections.md`,
-`Bytes` in `bytes.md`, primitives in `language.md`.
+`String`/`StringView` (immutable UTF-16, indexing/slicing safety, `trim`/`to_owned()`,
+UTF-8 truncation, length-major ordering), interpolation (`\{...}`, `<+`/`<?`
+streaming), multi-line strings, and regex (`re"..."` literals, `=~` matching).
+Split out of the former `strings-data.md` — Arrays/`Map`/`Iter`/views are in
+`collections.md`, `Bytes` in `bytes.md`, primitives in `language.md`.
 
 ## String (immutable UTF-16)
 
 Native-runtime/FFI invariant: `String` allocations include a trailing UTF-16
 zero code unit that is not counted by `length()`. C `const char *` APIs should
-receive `Bytes`, not `String`; encode with `moonbitlang/core/encoding/utf8`,
+receive `Bytes`, not `String`; encode with `moonbitlang/core/encoding/utf8`
+(`@utf8.encode` — never `String::to_bytes()`, which emits UTF-16LE),
 and the resulting `Bytes` already has its own trailing zero byte sentinel.
 
-`s[i]` returns a **code unit (UInt16)** — NOT a Char. Use `s.get_char(i)` for `Char?`.
+`s[i]` returns a **code unit (`UInt16`)** — NOT a `Char`. Use `s.get_char(i)` for `Char?`.
+`String[i]` aborts out of range and can land inside a surrogate pair, so do not
+default to `[]` indexing for user text:
+
+- **ASCII-only processing**: validate/canonicalize as ASCII first, then convert to `Bytes` and work on the bytes.
+- **Unicode-safe prefix/suffix handling**: pattern-match with `if s is [.."pre", ..rest]` or `if s is [..rest, .."suf"]`.
+- **Unicode-safe iteration**: `for c in s` iterates `Char` by `Char`.
+
+### Slicing, clamping, and `StringView` (`trim` / `to_owned()`)
+
+`String::trim`, `trim_start`, `trim_end`, and bracket slicing `s[a:b]` return a
+**`StringView`** (borrowed slice — no allocation), not an owned `String`.
+
+- **Bracket slicing `s[a:b]` clamps and never aborts**: out-of-range bounds clamp,
+  inverted ranges are empty, and a bound that splits a surrogate pair moves inward
+  (silently dropping that character — use `split_at(i)` for a lossless partition).
+  Use `exact_view(start~, end~)` when bad bounds must abort, or `get_view` for `None`.
+- **Safe truncation**: `text[:max].to_owned()` (or `clamped_view`) never splits a
+  surrogate pair. To bound by an external **UTF-8 byte** limit, clamp UTF-16 units
+  to a third of it (each UTF-16 code unit encodes to at most 3 UTF-8 bytes):
+  ```mbt nocheck
+  let title = title.trim()[:1024 / 3].to_owned()   // ≤ 1024 UTF-8 bytes
+  ```
+- **Comparing against a literal needs no conversion**: a string literal infers as
+  `StringView`, so `assert_eq(captured.trim(), "ok")` works directly.
+- **Materialize an owned `String` with `.to_owned()`**, never `.to_string()` (display path):
+  ```mbt nocheck
+  let owned : String = captured.trim().to_owned()
+  ```
+  Keep the `StringView` unless an owned `String` is actually needed.
 
 ```mbt check
 ///|

@@ -18,58 +18,7 @@ This file covers the core: gotchas, core facts, primitives, reference semantics,
 
 ## Must-know gotchas
 
-Real bugs caused by training-era syntax or surprising behaviors. Read these first.
-
-### Positional struct field access
-
-Access positional fields with `.0`, `.1`, etc. — NOT `._`:
-
-```mbt nocheck
-struct UserId(Int64)
-let u = UserId(42L)
-let raw = u.0     // ✓ correct
-// let raw = u._  // ✗ wrong — not valid MoonBit
-```
-
-### Prefer tuple-struct newtypes
-
-For a newtype that simply wraps one existing type, prefer a tuple struct:
-
-```mbt nocheck
-struct UserId(Int64)
-let id = UserId(42L)
-let raw = id.0
-```
-
-This is the encouraged representation over:
-- a single-variant enum
-- a single-field named struct used only as a wrapper
-
-Use tuple-struct newtypes unless you need a different representation for a
-clear API or matching reason.
-
-### Default to the smallest public surface
-
-When designing MoonBit APIs, start from the smallest visibility that works:
-
-- `fn` is private by default; keep it that way unless callers outside the
-  package need it
-- `struct` / `enum` without `pub` are the default choice for exported-but-opaque
-  types
-- use `priv` when the type name itself should not appear in `.mbti`
-- `pub struct` is for readable, pattern-matchable data carriers
-- `pub(all)` is rare; use it only when outside construction is part of the API
-- public mutable fields are almost always a design mistake
-- white-box tests do not justify making internals public
-
-Practical rule:
-
-- implementation machinery such as state machines, parse tables, accumulators,
-  caches, and helper parsers should stay internal
-- semantic values and deliberate host-facing contracts may be public
-
-Always verify the result with `moon info` and review `.mbti` as an API surface,
-not just as generated churn.
+Real bugs caused by training-era syntax or surprising behaviors. Topic-specific gotchas live in their own references (`types.md` for newtypes/visibility/absence, `strings-regex.md` for UTF-16 indexing/slicing/`StringView`, `traits-methods.md` for cross-package vs local methods, `async.md` for async, `project-config.md` for `moon.pkg` imports).
 
 ### Record update: `{ ..base, field: value }`
 
@@ -89,29 +38,6 @@ fn Style::with_flags(self : Style, flags : UInt) -> Style { { ..self, flags, } }
 - This is the idiom for "mutating" an immutable struct: each `with_*` returns a
   new value. On a `#valtype` struct the new value and any chain temporaries are
   stack copies, not allocations (see `valtype.md`).
-
-### Newtypes wrapping closures are callable
-
-Single-field struct newtypes wrapping a closure type are **directly callable**:
-
-```mbt nocheck
-pub struct Emit[Msg]((Msg) -> Cmd)
-// Call: emit(Increment)  — NOT (emit.0)(Increment)
-```
-
-### No public cross-package extension methods
-
-You CANNOT define `pub` methods on types from other packages. `pub fn T::m` can only be defined in the package that owns `T`. (Package-private local methods on foreign types are allowed — see "Local methods on foreign types" in `traits-methods.md`.)
-
-```mbt nocheck
-// ✗ ERROR — cannot define pub @gio.InputStream::on_line from outside @gio
-pub fn @gio.InputStream::on_line(...) { ... }
-```
-
-Instead:
-- **Free function**: `pub fn on_line(stream : @gio.InputStream, ...)` — called as `@mypkg.on_line(stream, ...)`
-- **Trait impl**: define a trait in your package and `impl Trait for @gio.InputStream`
-- **Newtype wrapper**: `pub struct MyStream(@gio.InputStream)` — then add methods on `MyStream`
 
 ### Module-level constants: `const PascalCase`
 
@@ -135,7 +61,7 @@ the type:
 let invalid = @protocol.SessionShareReply::Failed(message="...")   // not @protocol.Failed(...)
 ```
 
-### Prefer `unwrap_or` over `match Some/None`
+### Option idioms: `unwrap_or` / `if is Some` / `guard is Some else`
 
 ```mbt nocheck
 // ✗ verbose
@@ -177,108 +103,6 @@ guard queue.pop() is Some(job)                   // ✗ same panic, plus warning
 This applies **in tests too** — prefer raising over panicking, e.g.
 `guard parsed is Some(v) else { fail("parse failed: \{input}") }`, not
 `guard! parsed is Some(v)`.
-
-### String indexing is UTF-16; indexing can crash
-
-`String[i]` returns a `UInt16` (UTF-16 code unit), NOT a `Char`:
-
-```mbt nocheck
-let s = "hello"
-let b0 : UInt16 = s[0]                 // code unit
-let c0 : Char? = s.get_char(0)          // option<char>
-```
-
-`String[i]` is also not a safe general-purpose text operation: it aborts out of
-range and can land inside a surrogate pair. Bracket slicing `s[a:b]` does not
-abort: bounds are clamped to the string, an inverted range is
-empty, and a bound that splits a surrogate pair moves inward — so it can
-silently drop a character (`split_at(i)` partitions losslessly).
-`exact_view(start~, end~)` is the strict form (aborts on a bad bound);
-`get_view` returns `None` instead. The same clamping applies to
-`Array`/`Bytes`/view slicing.
-
-Prefer these patterns instead:
-
-- **ASCII-only processing**:
-  validate/canonicalize as ASCII first, then convert to `Bytes` and work on the
-  bytes
-- **Unicode-safe prefix/suffix handling**:
-  use pattern matching such as `if s is [.."pre", ..rest]` or
-  `if s is [..rest, .."suf"]`
-- **Unicode-safe iteration**:
-  use `for c in s` to iterate `Char` by `Char`
-
-Do not default to `[]` indexing or `[:]` slicing for user text.
-
-**Safe string truncation** is plain slicing (or the equivalent
-`clamped_view`): the range is clamped and a surrogate pair is dropped whole
-rather than split:
-
-```mbt nocheck
-let short = text[:max].to_owned()                      // at most one char shorter than max
-```
-
-To bound text by an external **UTF-8 byte** limit, clamp UTF-16 units to a
-third of it: every code unit encodes to at most three bytes, so the result
-can never exceed the limit, with no per-character byte counting:
-
-```mbt nocheck
-let title = title.trim()[:1024 / 3].to_owned()   // ≤ 1024 UTF-8 bytes
-```
-
-### `trim`/slicing return `StringView`, not `String`
-
-`String::trim`, `trim_start`, `trim_end`, and `[a:b]` slicing all
-return a **`StringView`** (a borrowed slice — no allocation), not a `String`:
-
-```mbt nocheck
-let v : @string.StringView = "  hi  ".trim()   // StringView, not String
-```
-
-This matters when you compare or pass the result:
-
-- **Comparing against a string literal needs NO conversion.** A string literal
-  infers as `StringView` when that's the expected type, so `assert_eq` /
-  `==` against a literal Just Works:
-
-  ```mbt nocheck
-  assert_eq(captured.trim(), "boom: network down")   // both StringView — fine
-  ```
-
-- **To materialize an owned `String`, use `to_owned()`** (e.g. when a
-  `String` field/return is required, or to escape the borrow). `to_string()`
-  is the display path, not a conversion.
-
-  ```mbt nocheck
-  let owned : String = captured.trim().to_owned()   // not .to_string()
-  ```
-
-Reach for `to_owned()` only when you actually need an owned `String`; otherwise
-keep the view and compare/interpolate it directly.
-
-### Async functions
-
-MoonBit has no `await` keyword. Async functions/tests are marked with the `async` prefix:
-
-```mbt nocheck
-pub async fn fetch(...) -> Response { ... }
-async test "streaming" { ... }
-```
-
-Async functions automatically can raise errors without explicitly stating `raise`.
-
-### `moon.pkg` import alias rule
-
-No colon syntax. Default alias is the **last path segment**:
-
-```
-import {
-  "username/hello/liba"              // use @liba.foo()
-  "username/hello/libb" @b           // explicit alias — use @b.foo()
-}
-```
-
-Don't bother with an explicit alias if it matches the last path segment.
 
 ---
 

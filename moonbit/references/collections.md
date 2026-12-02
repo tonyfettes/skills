@@ -108,7 +108,7 @@ Use views for:
 - Passing slices without allocation
 - Avoiding copies of large sequences
 
-Convert back with `.to_owned()` when you need ownership (works on all view types). Not `.to_string()` (display path) or `.to_array()` — see the `trim`/`StringView` gotcha in `language.md`.
+Convert back with `.to_owned()` when you need ownership (works on all view types). Not `.to_string()` (display path) or `.to_array()` — see the `trim`/`StringView` section in `strings-regex.md`.
 
 
 ## Iterators: `Iter[T]` and `Iter2[A, B]`
