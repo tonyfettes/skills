@@ -277,7 +277,7 @@ To add `fib` under the module root:
 ## Async IO
 
 Moved to `async.md` — runtime setup (`moon.mod`/`moon.pkg` for
-`moonbitlang/async`), `with_task_group` structured concurrency, spawn closure
+`moonbitlang/core/async`), `with_task_group` structured concurrency, spawn closure
 syntax, `async test` configuration, cancellation-safe cleanup, and pipeline
 backpressure.
 

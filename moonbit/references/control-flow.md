@@ -278,6 +278,6 @@ a cleanup error replaces the pending
 error, and the remaining cleanups still run. `errdefer` runs only when the
 scope exits by an error.
 
-In `moonbitlang/async`, `defer` does run on cancellation; cancellation-safe
+In `moonbitlang/core/async` (and `moonbitlang/async`), `defer` does run on cancellation; cancellation-safe
 async cleanup (`@async.protect_from_cancel` and its refinements,
 `TaskGroup::add_defer`) is covered in `async.md`.

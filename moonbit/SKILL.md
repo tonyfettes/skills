@@ -10,7 +10,7 @@ Authoritative guide for writing, refactoring, testing, and binding MoonBit proje
 ## Toolchain version baseline
 
 Baseline: **moonc v1.0.0-rc1 / moon 0.1.20261126** (2026-11), with
-`moonbitlang/async` 0.22.x. Checked code blocks in `references/` compile on it.
+`moonbitlang/core/async` (and legacy `moonbitlang/async` 0.22.x). Checked code blocks in `references/` compile on it.
 Highest-impact changes vs training-era MoonBit (≈ v0.10.4):
 
 - `moon.mod.json` / `moon.pkg.json` are rejected (`moon fmt` migrates); `pkgtype(kind: "executable")` replaces `"is-main"`; `preferred_target = "..."` is top-level in `moon.mod`.
@@ -19,7 +19,7 @@ Highest-impact changes vs training-era MoonBit (≈ v0.10.4):
 - `try?` is removed, state loops use `for` (not `loop`), partial matches are errors, `moon fmt` rewrites `Int`/`UInt` to `Int32`/`UInt32` (same type; snippets may say `Int`).
 - Builtin types have no `.to_json()` dot method (`Json(x)` or `@json.to_json(x)`).
 - Bare `moon check/test/build` defaults to `wasm` (was `wasm-gc`).
-- Async cancellation is not catchable; async IO also ships in core as `moonbitlang/core/async` (`references/async.md`).
+- Async IO ships in core as `moonbitlang/core/async` (binary-first `BinaryReader`/`BinaryWriter` + `.text` UTF-8 views, `file.at(offset)`, declarative `@process.run`/`Cmd`); cancellation is not catchable (`references/async.md`).
 
 **Assume v1.0.0-rc1** — do not preemptively run `moon version`. Deviate only when compiler diagnostics or existing code contradict this skill: run `moon version --all`, check <https://www.moonbitlang.com/updates/> and `${MOON_HOME}/lib/core/CHANGELOG.md`, follow the installed toolchain, and report the discrepancy to the user.
 
@@ -58,7 +58,7 @@ Load the matching reference **before** writing code:
 
 | Task | Read |
 |---|---|
-| Async IO (`moonbitlang/async`, `with_task_group`, cancellation-safe cleanup / `nocancel`, backpressure, timeouts, `@http`, `@process`, `moonbitlang/core/async` migration) | `references/async.md` |
+| Async IO (`moonbitlang/core/async`: `with_task_group`, cancellation / `nocancel`, `@io` `BinaryReader`/`TextReader`, `@fs` `file.at`, `@process.run`/`Cmd`, `@http`/`@websocket`/`@tty`, backpressure, legacy `moonbitlang/async` migration) | `references/async.md` |
 | Data layout with `#valtype` (unboxing, flat arrays, value enums, cross-package visibility) | `references/valtype.md` |
 | Hot-path optimization (native refcount traffic, enum `Eq`, cross-package inlining, reading generated C/asm, `moon tool demangle`, `@bench.T`, `--profile`, `V128` SIMD) | `references/optimization.md` |
 | C FFI (`extern "c"`, stubs, `#borrow`/`#owned`, callbacks, C sources, ASan, disabling mimalloc) | `references/ffi/c.md` (+ `c-*.md`) |
@@ -89,7 +89,7 @@ Do **not** answer MoonBit library API questions from memory, training data, or s
 - **API shape: prefer labelled/optional parameters and structured returns.** Use labelled (`arg~ : T`) or optional (`arg? : T`) arguments over positional parameter lists (reserve positional for `self` or a single obvious primary input — `references/language.md`). Return a named `struct` or `enum`, not a tuple — tuples hurt readability and are only acceptable for well-known pairs like coordinates `(x, y)` (`references/types.md`).
 - **Almost never `pub extend` derived trait methods.** Operators (`==`, `<`), `debug_inspect`, `json_inspect`, `Repr(x)`, `Json(x)`, `\{x}`, and `Trait::method(x)` all work directly through the trait without `pub extend`. Add `pub extend T with Trait::{m}` only when a dot-method is deliberately part of the API or a `#deprecated` migration shim (`references/derive.md`).
 - **Default to the smallest public surface.** Keep `fn` private; keep exported `struct`/`enum` abstract (no `pub`) unless callers need field reads or matching; use `priv` for internal-only types; reserve `pub(all)` for deliberate external construction; avoid public `mut` fields; never define public concrete types in `internal/*` and re-export via `pub using` (`references/types.md`, `references/project-config.md`).
-- **Search `core` first; avoid `moonbitlang/x` when `core`/`async` covers it.** CLI parsing → stdlib `@argparse` (never hand-roll an argv loop — `references/cli.md`); String↔Bytes → `core/encoding/utf8`; URI percent-encoding → `core/encoding/percent`; IO (fs, net, sys) → `moonbitlang/async` / `core/async` / `@env`, not `moonbitlang/x/*`. Exception: `moonbitlang/x/path` is preferred for pure path manipulation.
+- **Search `core` first; avoid `moonbitlang/x` when `core`/`async` covers it.** CLI parsing → stdlib `@argparse` (never hand-roll an argv loop — `references/cli.md`); String↔Bytes → `core/encoding/utf8`; URI percent-encoding → `core/encoding/percent`; IO (fs, net, sys) → `moonbitlang/core/async` / `@env`, not `moonbitlang/x/*`. Exception: `moonbitlang/x/path` is preferred for pure path manipulation.
 - **Idiomatic Option, collections, and tests:**
   - Use `unwrap_or` / `if x is Some(v)` / `guard x is Some(v) else`, not `match` on `Option`; forward optional params via `arg?` without branching on `Some`/`None`.
   - Materialize views (`StringView`/`ArrayView`/`MutArrayView`/`BytesView`) with `.to_owned()`, never `.to_string()`.

@@ -32,6 +32,10 @@ CORE_IMPORT_PATTERNS: list[tuple[str, str]] = [
     (r"@json\.", "moonbitlang/core/json"),
     (r"@list\.", "moonbitlang/core/list"),
     (r"@test\.", "moonbitlang/core/test"),
+    (r"@async\.|\basync\s+test\b", "moonbitlang/core/async"),
+    (r"@io\.", "moonbitlang/core/async/io"),
+    (r"@fs\.", "moonbitlang/core/async/fs"),
+    (r"@process\.", "moonbitlang/core/async/process"),
 ]
 
 
@@ -177,6 +181,9 @@ def check_doc_code_blocks() -> tuple[list[str], int]:
             # testing.md's docstring example uses @stats.sum_array
             if rel == Path("testing.md"):
                 pkg_name = "stats"
+            # async.md imports moonbitlang/core/async, which would collide with pkg name `async`
+            elif rel == Path("async.md"):
+                pkg_name = "async_doc"
 
             pkg_dir = native_mod / pkg_name
             pkg_dir.mkdir(parents=True, exist_ok=True)
