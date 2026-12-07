@@ -188,9 +188,11 @@ coverage" for flags, report formats, and `#coverage.skip`):
 
 These tend to come up over and over; do them as part of the broader refactor, not as separate PRs.
 
-### Convert `match Some/None` to `unwrap_or` family
+### Convert `match Some/None` to `unwrap_or` or `if is Some`
 
-Already covered in `language.md` "Must-know gotchas." Reach for `unwrap_or`, `unwrap_or_else`, `map_or`, `map_or_else` when each match arm is "return value / return default".
+Already covered in `language.md` ("Option idioms"). Use `unwrap_or` /
+`unwrap_or_else` for plain fallbacks, and `if x is Some(v) { ... } else { ... }`
+when transforming `Some(v)` with a fallback.
 
 ### Pattern match directly instead of via small helpers
 

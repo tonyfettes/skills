@@ -53,14 +53,15 @@ let invalid = @protocol.SessionShareReply::Failed(message="...")
 ### Option idioms: `unwrap_or` / `if is Some` / `guard is Some else`
 
 ```mbt nocheck
-let value = opt.unwrap_or(fallback)
-let mapped = opt.map(v => v.field).unwrap_or(default)
-// Also: unwrap_or_else, unwrap_or_default, map_or, map_or_else
+let value = opt.unwrap_or(fallback)          // or unwrap_or_else / unwrap_or_default
+let mapped = if opt is Some(v) { v.field } else { default }
 ```
 
-When branches have real logic, use `if x is Some(v) { ... } else { ... }` for
-branching, or `guard x is Some(v) else { ... }` for early exit. Reserve `match`
-for enums with several meaningful arms.
+Use `if x is Some(v) { ... } else { ... }` whenever transforming `Some(v)` with
+a fallback — it keeps the happy path first and reads naturally, whereas
+`map_or` / `map_or_else` put the default first and read backwards. Use
+`guard x is Some(v) else { ... }` for early exit, and reserve `match` for enums
+with several meaningful arms.
 
 ### `guard ... else` vs panicking `guard` / `guard!`
 
