@@ -80,22 +80,13 @@ test "convert to a value" {
 }
 ```
 
-A test that expects a *specific* failure uses `@test.expect_error` (from `moonbitlang/core/test`; async: `@test.expect_error_async`) to get the concrete error `E` and assert the variant directly, or matches the variant in `catch` and fails in `noraise`. Both pin which error fired; wrapping the call as `Ok(f()) catch { e => Err(e) }` and asserting `is Err(_)` pins nothing:
+A test that expects a *specific* failure uses `@test.expect_error` (from `moonbitlang/core/test`; async: `@test.expect_error_async`) to get the concrete error `E` and assert the variant directly. That pins which error fired; wrapping the call as `Ok(f()) catch { e => Err(e) }` and asserting `is Err(_)` pins nothing:
 
 ```mbt nocheck
-// Preferred (import "moonbitlang/core/test" for "test" / "wbtest"):
 assert_true(
   @test.expect_error(() => Snapshot(title="  ", html="<html/>", json="{}"))
   is EmptyTitle,
 )
-
-// Without @test:
-try Snapshot(title="  ", html="<html/>", json="{}") catch {
-  EmptyTitle => ()
-  error => raise error
-} noraise {
-  _ => fail("a blank title must be refused")
-}
 ```
 
 All `async` functions can raise errors without explicitly stating `raise`.
