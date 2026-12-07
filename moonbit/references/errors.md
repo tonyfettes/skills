@@ -42,8 +42,9 @@ fn div(x : Int, y : Int) -> Int raise {
 
 ///|
 test "inspect raise function" {
-  let err = @test.expect_error(() => div(1, 0))
-  assert_true(err is Failure(msg) && msg.contains("Division by zero"))
+  let err = @test.expect_error(() => parse_int("", position=Position(0, 0)))
+  assert_true(err is InvalidEof(pos=Position(0, 0)))
+  @test.assert_raise(() => div(1, 0))
 }
 
 ///|
