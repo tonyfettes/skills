@@ -87,8 +87,8 @@ fn host_cos(d : Double) -> Double = "math" "cos"
 
 ### Inline Wasm (`extern "wasm"`)
 
-The body is a Wasm `func` in text format — do NOT provide a function name inside
-the `(func ...)`:
+The body is an anonymous Wasm `(func ...)` in text format (omit any function
+name):
 
 ```mbt check
 ///|
@@ -99,8 +99,9 @@ extern "wasm" fn wasm_identity(d : Double) -> Double =
 ### Host runtime requirements
 
 - `main` is exported as `_start`; `init` compiles to the Wasm `start` function.
-- `println` and stdlib I/O need the host to provide `spectest.print_char` (one
-  UTF-16 code unit per call) — avoid stdlib I/O for portable modules.
+- `println` and stdlib I/O require the host to provide `spectest.print_char`
+  (one UTF-16 code unit per call); for portable modules, return values to the
+  host or declare explicit host imports instead.
 - Closures passed to the host require `moonbit:ffi`/`make_closure` (see Callbacks).
 
 ## Foreign types
@@ -232,20 +233,11 @@ a standalone `.js` file (js) or
   convention applies (`$moonbit.incref` / `$moonbit.decref`, plus `#borrow` /
   `#owned` attributes); rules match `c-ownership.md`.
 
-## Pitfalls
+## Additional notes
 
-1. **Ungated FFI files break other targets.** `extern "js"` in a file compiled
-   for wasm is an error. Always gate files with `targets` in `moon.pkg`.
-2. **No polymorphic externs.** Monomorphize by hand (one extern per type).
-3. **Unstable ABI types across wasm FFI.** `String`/`Bytes`/`Array` have no
-   stable wasm representation — use `#external` handles or host accessors. Fine
-   on js, except `Array` (pass `FixedArray`).
-4. **Forgetting `make_closure`.** Instantiating a wasm module that passes
-   closures to the host fails with a missing `moonbit:ffi.make_closure` import.
-5. **Dead-code elimination.** Externs and pub functions unreachable from
-   `exports` (or `main`) are dropped from the output — export your entry points.
-6. **`FuncRef[T]` must be closed.** Passing a capturing lambda where `FuncRef`
-   is expected is error E4151; use a plain function type to allow captures.
+- **Monomorphic externs only**: write one extern per concrete type (polymorphic externs are unsupported).
+- **Dead-code elimination**: externs and `pub` functions unreachable from `exports` (or `main`) are dropped from the output — list every host entry point in `exports`.
+- **Closed `FuncRef[T]`**: passing a capturing lambda where `FuncRef` is expected fails with error E4151; use a plain function type to allow captures.
 
 ## See also
 

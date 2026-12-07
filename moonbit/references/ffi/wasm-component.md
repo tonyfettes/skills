@@ -38,29 +38,23 @@ world adder {
 
 ```sh
 wit-bindgen moonbit wit/world.wit --out-dir . \
-    --derive-eq --derive-show --derive-error
+    --derive-eq --derive-error
 ```
 
 | Flag | Effect |
 |---|---|
-| `--derive-eq` / `--derive-show` | add `Eq` / `Show` derives to all generated types |
+| `--derive-eq` | add `Eq` derives to generated types (`--derive-show` emits deprecated `Show` derives; prefer `#derive(Debug)` in hand-written code) |
 | `--derive-error` | WIT variants/enums with "Error" in the name become MoonBit `suberror`s, so `raise`/`catch` integrate naturally |
 | `--ignore-stub` | regenerate bindings after a WIT change WITHOUT touching your `stub.mbt` implementations |
 | `--project-name <name>` | override the module name (useful when embedding into a larger project) |
 | `--gen-dir <dir>` | export bindings go somewhere other than the default `gen/` |
 | `--out-dir <dir>` | root output directory |
 
-Generated layout: `moon.mod.json` at root; `gen/` holds export bindings —
-implement your logic in `gen/interface/<pkg-path>/stub.mbt` (bodies are the
-`...` placeholder, which `moon check --target wasm` flags as unfinished code);
-`world/` (top level) holds import bindings; `ffi/` is low-level glue. Newer
-wit-bindgen may emit `moon.pkg` instead of `moon.pkg.json`. Current moon
-(0.1.20261016) rejects the legacy JSON files for ordinary commands — run
-`moon fmt` once to migrate them to `moon.mod` / `moon.pkg`. Older wit-bindgen
-emits postfix `} derive(...)`, which moonc ≥ 0.10.19 flags as deprecated —
-the same `moon fmt` pass rewrites it to `#derive(...)`. `--derive-show`
-emits a `Show` derive, which current compilers flag as deprecated for
-debugging output; prefer `#derive(Debug)` in hand-written code.
+Generated layout: `gen/` holds export bindings — implement your logic in
+`gen/interface/<pkg-path>/stub.mbt` (bodies are the `...` placeholder, which
+`moon check --target wasm` flags as unfinished code); `world/` (top level)
+holds import bindings; `ffi/` is low-level glue. Run `moon fmt` once after
+generation to migrate any legacy JSON manifests and normalize derive syntax.
 
 ## 3. Implement, build, componentize
 
@@ -88,8 +82,6 @@ wasm-tools component wit adder.component.wasm
 
 Notes:
 - `--encoding utf16` matters — MoonBit strings are UTF-16.
-- Older moon puts the artifact under `target/wasm/release/build/...` instead
-  of `_build/...`.
 
 ## 4. Test with wasmtime
 

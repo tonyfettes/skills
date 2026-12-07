@@ -2,18 +2,7 @@
 
 Authoritative syntax reference for writing MoonBit code. Load this before writing any MoonBit syntax you have not recently verified — the language has evolved, and training-era syntax is often wrong.
 
-This file covers the core: gotchas, core facts, primitives, reference semantics, `letrec`, and label/optional parameters. Sibling files — load them alongside this one when relevant:
-
-| Topic | File |
-|---|---|
-| struct / enum / `extenum` / newtype / derive, visibility, modeling absence | `types.md` |
-| Pattern matching (array/view, string/`Bytes`, bitstring, `Map`, `Json`, `or`/`as`/ranges) | `pattern-matching.md` |
-| `String`/`StringView` (UTF-16 safety, interpolation, `<+`/`<?`), regex | `strings-regex.md` |
-| Arrays, `Map`, views, spread, `Iter` | `collections.md` |
-| `Bytes`, byte containers, `BytesView` | `bytes.md` |
-| Error handling (`suberror`, `raise`/`catch`/`noraise`, `raise?`, `try`) | `errors.md` |
-| Control flow (`for`, `for` state loops instead of functional `loop`, `while`, pipes, loop invariants, `defer`) | `control-flow.md` |
-| Methods, traits, trait objects, operator overloading | `traits-methods.md` |
+This file covers the core: gotchas, core facts, primitives, reference semantics, `letrec`, and label/optional parameters. Sibling references: `types.md`, `pattern-matching.md`, `strings-regex.md`, `collections.md`, `bytes.md`, `errors.md`, `control-flow.md`, and `traits-methods.md`.
 
 ---
 
@@ -24,7 +13,7 @@ Real bugs caused by training-era syntax or surprising behaviors. Topic-specific 
 ### Record update: `{ ..base, field: value }`
 
 To build a struct value from an existing one with a few fields changed, use the
-functional-update spread — **two dots** (`..`), not JS's three:
+functional-update spread with **two dots** (`..`):
 
 ```moonbit
 struct Style { fg : Color; bg : Color; flags : UInt }
@@ -47,8 +36,7 @@ Use `const PascalCase` for module-level compile-time constants. `const` requires
 ```mbt nocheck
 const DefaultScope : String = "read"                     // ✓ correct
 const PI : Double = 3.14159                              // ✓ also common: UPPER_SNAKE
-let default_scopes : ReadOnlyArray[String] = ["read", "write"]  // ✓ arrays: `let`
-// const DefaultScopes : Array[String] = [...]           // ✗ error 4143
+let default_scopes : ReadOnlyArray[String] = ["read", "write"]  // ✓ collections use top-level `let`
 ```
 
 ### Shared constructor names need the type when nothing infers it
@@ -59,51 +47,35 @@ resolves; in an untyped `let` it is error 4124 *ambiguous*, so qualify with
 the type:
 
 ```mbt nocheck
-let invalid = @protocol.SessionShareReply::Failed(message="...")   // not @protocol.Failed(...)
+let invalid = @protocol.SessionShareReply::Failed(message="...")
 ```
 
 ### Option idioms: `unwrap_or` / `if is Some` / `guard is Some else`
 
 ```mbt nocheck
-// ✗ verbose
-let value = match opt { Some(x) => x; None => fallback }
-// ✓ idiomatic
 let value = opt.unwrap_or(fallback)
 let mapped = opt.map(v => v.field).unwrap_or(default)
 // Also: unwrap_or_else, unwrap_or_default, map_or, map_or_else
 ```
 
-When branches do have real logic, still don't `match` an Option — use
-`if x is Some(v) { ... } else { ... }` for branching, or
-`guard x is Some(v) else { ... }` for early exit. Reserve `match` for enums
-with several meaningful arms.
+When branches have real logic, use `if x is Some(v) { ... } else { ... }` for
+branching, or `guard x is Some(v) else { ... }` for early exit. Reserve `match`
+for enums with several meaningful arms.
 
-### `guard` without `else` panics; `guard!` is the explicit spelling
+### `guard ... else` vs panicking `guard` / `guard!`
 
-`guard cond` / `guard x is Pattern` with **no `else`** panics at runtime when
-the condition fails. Treat it with the same severity as `abort`: do not
-introduce it without explicit user confirmation. Default to writing the `else`
-branch — early return, typed error, or fallback value.
-
-Newer toolchains (observed on moonc v0.10.7-nightly 2026-08-12) warn on a bare
-`guard` the compiler cannot prove exhaustive (`guard_inexhaustive`, warning
-0087) and suggest either adding `else { ... }` or writing `guard!` when the
-panic is intended. `guard! cond` / `guard! x is Pattern` behaves exactly like
-the bare form at runtime — the failure is a **panic, not a raised error**: it
-bypasses `catch` and the function's error type entirely (verified: a
-surrounding `try`/`catch` does not catch it and gets an `unused_try` warning).
-So `guard!` needs the same user sign-off as `abort`; it is for genuine
-invariants, never for expected failure paths:
+Default to `guard cond else { ... }` / `guard x is Pattern else { ... }` with an
+explicit failure path (early return, typed `raise`, or fallback value):
 
 ```mbt nocheck
-guard queue.pop() is Some(job) else { return }   // ✓ explicit failure path
-guard! queue.pop() is Some(job)                  // ✗ panics if empty — needs user sign-off
-guard queue.pop() is Some(job)                   // ✗ same panic, plus warning 0087
+guard queue.pop() is Some(job) else { return }
+guard parsed is Some(v) else { fail("parse failed: \{input}") }  // in tests
 ```
 
-This applies **in tests too** — prefer raising over panicking, e.g.
-`guard parsed is Some(v) else { fail("parse failed: \{input}") }`, not
-`guard! parsed is Some(v)`.
+Omitting `else` (or writing `guard!`) **panics** rather than raising — it
+bypasses `catch` and the function's error type (bare `guard` also triggers
+warning 0087 `guard_inexhaustive`). Reserve `guard!` strictly for genuine
+invariants with explicit user confirmation (same policy as `abort`).
 
 ---
 
@@ -118,8 +90,8 @@ This applies **in tests too** — prefer raising over panicking, e.g.
 - **Packages**: No `import` in code files — call via `@alias.fn`. Configure imports in `moon.pkg`.
 - **Placeholders**: `...` is a valid placeholder for incomplete implementations.
 - **Global values**: immutable by default; generally require type annotations.
-- **Garbage collection**: MoonBit has a GC — no lifetime annotations, no ownership system. Unlike Rust (like F#), `let mut` is only needed when you want to **reassign** a variable — NOT for mutating fields of a struct or elements of an array/map. `var x = ...` is deprecated syntax (warns) — write `let mut x = ...`.
-- **Toplevel functions are mutually recursive by default** — no need for forward declarations. Local functions are not: use `letrec f = .. and g = ..` (see below).
+- **Garbage collection**: MoonBit has a GC (no lifetime annotations or ownership system). Use `let mut x = ...` only to reassign a binding; mutating struct fields or collection elements uses reference semantics (see below).
+- **Toplevel mutual recursion**: toplevel functions see each other freely; for local mutual recursion use `letrec` (see below).
 - **Ranges**: `a..<b` (exclusive) / `a..=b` (inclusive) iterate increasing; **decreasing** ranges are `a>..b` (excludes `a`) and `a>=..b` (includes `a`) — `for i in 3>..0` yields `2, 1, 0`; `for i in 3>=..0` yields `3, 2, 1, 0`.
 
 ---
@@ -149,28 +121,27 @@ For ASCII-only casing, use:
 - `Char::to_ascii_lowercase`
 - `Char::to_ascii_uppercase`
 
-If you need full Unicode case conversion or locale-sensitive text transforms,
-do not guess or hand-roll it. Use a dedicated library only after confirming
-with the user.
+For full Unicode case conversion or locale-sensitive text transforms, confirm a
+dedicated library with the user before introducing one.
 
 ### Numeric literal forms & BigInt
 
 `0b`/`0o`/`0x` prefixes (case-insensitive), underscores **anywhere** in the
-number (not just every three digits), and suffixes `U` (`UInt`), `L` (`Int64`),
-`UL` (`UInt64`), `N` (`BigInt`). `BigInt` is arbitrary-precision; plain
-literals also overload to it when the type is known.
+number, and suffixes `U` (`UInt`), `L` (`Int64`), `UL` (`UInt64`), `N`
+(`BigInt`). `BigInt` is arbitrary-precision and accepts plain overloaded
+literals when the type is known.
 
 ```mbt check
 ///|
 test "numeric literal forms" {
   let bin = 0b110010                    // 50
   let oct = 0o377                       // 255
-  let hex = 0xFF_FF                     // underscores anywhere, not just per-3
+  let hex = 0xFF_FF
   let i64 : Int64 = 42L
   let u : UInt = 42U
   let u64 : UInt64 = 42UL
   let big : BigInt = 10000000000000000000000N
-  let big2 : BigInt = 42                // plain literal overloads to BigInt too
+  let big2 : BigInt = 42
   inspect(big * big2, content="420000000000000000000000")
   ignore((bin, oct, hex, i64, u, u64))
 }
@@ -265,54 +236,11 @@ test {
 }
 ```
 
-**Misuse**: `arg : Type?` or `arg~ : Type?` is NOT an optional parameter — callers are forced to write `None` / `Some(...)` at every call site. Declare `arg? : Type` instead, and forward an `Option` with `arg?=opt` when a caller already holds one:
-
-```mbt check
-///|
-fn with_config(a : Int?, b : Int?, c : Int) -> String {
-  "\{Repr(a)},\{Repr(b)},\{c}"
-}
-
-///|
-test {
-  inspect(with_config(None, None, 1), content="None,None,1")
-  inspect(with_config(Some(5), Some(5), 1), content="Some(5),Some(5),1")
-}
-```
-
-**Anti-pattern**: `arg? : Type?` (no default => double Option). If you want a defaulted optional, write `b? : Int = 1`, NOT `b? : Int? = Some(1)`:
-
-```mbt check
-///|
-fn f_misuse(a? : Int?, b? : Int = 1) -> Unit {
-  let _ : Int?? = a                           // rarely intended
-  let _ : Int = b
-}
-
-///|
-fn f_correct(a? : Int, b? : Int = 1) -> Unit {
-  let _ : Int? = a
-  let _ : Int = b
-}
-```
-
-**Also bad**: `arg : APIOptions` struct-of-options — use labeled optional parameters instead:
-
-```mbt check
-///|
-priv struct APIOptions {
-  width : Int?
-  height : Int?
-}
-
-///|
-fn not_idiomatic(opts : APIOptions, arg : Int) -> Unit { }
-
-///|
-test {
-  not_idiomatic({ width: Some(5), height: None }, 10)          // awkward at call site
-}
-```
+Declare optional parameters directly with `arg? : Type` (which already binds
+`Type?` inside the body — adding `?` to the type creates a nested `Type??`), or
+with a default `arg? : Type = default` (which binds plain `Type` inside). Prefer
+labelled optional parameters directly on the function signature over an
+options-bag struct so call sites stay concise.
 
 ### Autofill arguments: `SourceLoc` / `ArgsLoc`
 

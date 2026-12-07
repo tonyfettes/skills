@@ -51,8 +51,7 @@ options(
 )
 ```
 
-(`link` lives inside `options(...)` with quoted keys; a top-level
-`link(native(...))` does not parse on moon 0.1.20261016.)
+(`link` lives inside `options(...)` with quoted keys; see `project-config.md`.)
 
 > **Portability warning:** `-I`/`-L`/`-l` flags are GCC/Clang conventions.
 > MSVC's `cl.exe` does not accept them.
@@ -119,5 +118,4 @@ relevant code is included.
 
 When a library has many source files, the script should also update the
 `native-stub` array in `moon.pkg` programmatically to stay in sync with the
-files on disk (legacy `moon.pkg.json` is rejected by current moon — run
-`moon fmt` to migrate it first).
+files on disk.

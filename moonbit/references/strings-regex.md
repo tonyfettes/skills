@@ -28,10 +28,10 @@ default to `[]` indexing for user text:
 `String::trim`, `trim_start`, `trim_end`, and bracket slicing `s[a:b]` return a
 **`StringView`** (borrowed slice — no allocation), not an owned `String`.
 
-- **Bracket slicing `s[a:b]` clamps and never aborts**: out-of-range bounds clamp,
-  inverted ranges are empty, and a bound that splits a surrogate pair moves inward
-  (silently dropping that character — use `split_at(i)` for a lossless partition).
-  Use `exact_view(start~, end~)` when bad bounds must abort, or `get_view` for `None`.
+- **Bracket slicing `s[a:b]` clamps and never aborts**: a bound splitting a
+  surrogate pair moves inward (silently dropping that character — use
+  `split_at(i)` for a lossless partition). See `collections.md` ("Slicing modes")
+  for `exact_view` / `get_view` / `unsafe_view`.
 - **Safe truncation**: `text[:max].to_owned()` (or `clamped_view`) never splits a
   surrogate pair. To bound by an external **UTF-8 byte** limit, clamp UTF-16 units
   to a third of it (each UTF-16 code unit encodes to at most 3 UTF-8 bytes):
@@ -40,7 +40,7 @@ default to `[]` indexing for user text:
   ```
 - **Comparing against a literal needs no conversion**: a string literal infers as
   `StringView`, so `assert_eq(captured.trim(), "ok")` works directly.
-- **Materialize an owned `String` with `.to_owned()`**, never `.to_string()` (display path):
+- **Materialize an owned `String` with `.to_owned()`** when ownership is required:
   ```mbt nocheck
   let owned : String = captured.trim().to_owned()
   ```
@@ -61,10 +61,9 @@ test "string indexing and utf8 encode/decode" {
   let b1 : Char? = s.get_char(0)
   assert_true(b1 is Some('a'..='z'))
 
-  // ⚠️ variables don't work with direct indexing
+  // Compare code-unit indexing against char literals, or use get_char() for Char variables
   let eq_char : Char = '='
-  // s[0] == eq_char // ❌ eq_char not a literal; s[0] is UInt16
-  // Use: s[0] == '=' or s.get_char(0) == Some(eq_char)
+  assert_true(s[0] == 'h' && s.get_char(0) != Some(eq_char))
 
   let bytes = @utf8.encode("中文")
   assert_true(bytes is [0xe4, 0xb8, 0xad, 0xe6, 0x96, 0x87])
@@ -123,11 +122,6 @@ test "string interpolation" {
   let sb = StringBuilder()
   sb <+ "[\{[ for x in [1, 2, 3] => "\{x}" ].join(",")}]"
   inspect(sb, content="[1,2,3]")
-
-  let x = 42
-  let streamed = StringBuilder()
-  streamed <+ "hello \{x}"
-  inspect(streamed, content="hello 42")
 }
 ```
 
@@ -199,7 +193,7 @@ test "multi-line string literals" {
 `re"..."` is a compile-time-checked regex literal of type `Regex`. It is an
 ordinary expression: bind it, pass it, use it as a default argument, define it
 as a `const`. Combine with `+` (sequence) and `|` (alternation). Backslashes
-are **not** double-escaped: write `re"/\*"`, not `re"/\\*"`.
+are literal single backslashes: write `re"/\*"`.
 
 `input =~ regex` searches a `StringView` and returns `Bool`. The right-hand
 side must be a regex **constant** expression (literal, named `const`, or
@@ -242,7 +236,7 @@ test "regex literals and =~" {
     assert_true(rest is "bc")
   }
 
-  // POSIX classes replace \d \s \w (unsupported)
+  // POSIX character classes
   assert_true("a1" =~ re"[[:alpha:]][[:digit:]]")
   assert_true("HELLO" =~ re"(?i:hello)") // scoped case-insensitive
 }
@@ -262,19 +256,17 @@ test "=~ in guard" {
 
 Semantics and gotchas:
 
-- **First-match, not longest-match** — both `Regex::execute` and `=~` return
-  the first match from the search position. Longest-match mode does not exist.
-- **`\d` `\D` `\s` `\S` `\w` `\W` are NOT supported.** Use POSIX classes
-  inside brackets: `[[:digit:]]`, `[[:space:]]`, `[[:word:]]`, `[[:alpha:]]`,
-  `[[:xdigit:]]`; negate as `[^[:digit:]]`.
+- **First-match semantics**: both `Regex::execute` and `=~` return the first
+  match from the search position.
+- **Character classes use POSIX syntax inside brackets**: `[[:digit:]]`,
+  `[[:space:]]`, `[[:word:]]`, `[[:alpha:]]`, `[[:xdigit:]]`; negate as
+  `[^[:digit:]]` (Perl shorthand escapes like `\d`/`\s`/`\w` are unsupported).
 - `^`/`$` are non-multiline (whole-input) anchors. `.` matches any char
   including newline.
 - Named groups `(?<id>...)` are engine metadata for `Regex::execute` /
-  `MatchResult::named_group`; they do **not** introduce MoonBit binders — use
-  `as` in `=~` for that.
-- To match a literal `{` use `[{]`, not `\{` (reserved for future
-  interpolation). `\xHH` byte escapes are unsupported; `\uXXXX`/`\u{...}`
-  work. In char classes, escape a literal dash as `\-`.
+  `MatchResult::named_group`; introduce MoonBit binders with `as` in `=~`.
+- Match a literal `{` with `[{]`, Unicode escapes with `\uXXXX` / `\u{...}`, and
+  a literal dash inside char classes with `\-`.
 - `\b`/`\B` work on first-class `Regex` values but not (yet) in `=~` constant
   contexts. No lookahead/lookbehind/backreferences.
 - Quantifiers: `*` `+` `?` `{n}` `{n,}` `{n,m}` plus non-greedy `?` variants;

@@ -1,23 +1,20 @@
 # `#derive(...)` Reference
 
-Configuring auto-derived traits. For the bare list of derivable traits, see `types.md`. This file covers the configuration arguments — especially for `FromJson` / `ToJson`, where the defaults often aren't what you want.
+Derivable traits, trait dispatch rules, and configuration arguments (especially
+for `FromJson` / `ToJson`).
 
 ## Quick rules
 
-- Write derives as an attribute line directly above the declaration (after any `///|` / doc comment): `#derive(Debug, Eq)` then `pub struct T { ... }`.
+- Place `#derive(...)` directly above the declaration (after any `///|` / doc comment): `#derive(Debug, Eq)` then `pub struct T { ... }`.
 - A trait `T` can be derived only if every field used in the type already implements `T`.
-- Always derive `Debug` and `Eq` on data types; add `ToJson` if you `json_inspect` them in tests. Reserve `Show` for genuine display formats via a manual `impl Show for T with fn output(...)`.
-- For `FromJson` / `ToJson` arguments more advanced than `style`, `rename_fields`, and per-field `rename`, **manually implement the trait** — not the old `repr` / `case_repr` / `default` / `rename_all` arguments.
-- Do **not** add `pub extend` for derived trait methods in almost all cases — see below.
+- Default to `#derive(Debug, Eq)` on data types; add `ToJson` when testing with `json_inspect()`. Reserve `Show` for genuine user-facing display formats via a manual `impl Show for T with fn output(...)`.
+- For `FromJson` / `ToJson` layouts beyond `style`, `rename_fields`, `rename_cases`, and per-field `rename`, implement the trait manually.
 
-## Derives do NOT need `pub extend`
+## Trait dispatch (without `pub extend`)
 
-Derived impls (and `pub impl`) are **not** implicitly attached to the type as
-dot-methods on `moonc v1.0.0-rc1` (the old implicit-promotion warning `0079` is
-gone; calling an unextended method with dot syntax is simply E4015).
-
-In the vast majority of cases, **write only `#derive(...)` with no `pub extend`
-lines**:
+Derived impls (and `pub impl`) dispatch through the trait directly rather than
+attaching dot-methods to the type (calling an unextended method with dot syntax
+is E4015). Write `#derive(...)` on its own:
 
 ```mbt check
 ///|
@@ -38,11 +35,10 @@ test "derived traits work without pub extend" {
 
 - Operators (`==`, `!=`, `<`, ...), `debug_inspect`, `json_inspect`, `Repr(x)`,
   `Json(x)` / `@json.to_json(x)`, `@json.from_json`, `Default::default()`, and
-  `Trait::method(x)` all dispatch through the trait and need **no** `pub extend`.
-- Only write `pub extend T with Trait::{m}` in rare cases where a dot-method
-  (`x.m()`) is deliberately part of your public API, or `#deprecated pub extend`
-  when keeping a compatibility shim for existing downstream callers (see
-  `refactoring.md`).
+  `Trait::method(x)` all dispatch through the trait directly.
+- Add `pub extend T with Trait::{m}` only when a dot-method (`x.m()`) is
+  deliberately part of your public API, or `#deprecated pub extend` as a
+  compatibility shim for existing downstream callers (see `refactoring.md`).
 - Note: naming `@debug.Debug` in an `extend` line requires importing
   `moonbitlang/core/debug`; `#derive(Debug)` alone does not.
 
@@ -142,10 +138,9 @@ struct JsonTest3 {
 // → { "renamedX": 123, "y": 456 }
 ```
 
-## When to skip `derive` and implement manually
+## When to implement manually
 
-- You need custom keys, conditional fields, computed fields, or version migration.
-- You need a layout that's neither `legacy` nor `flat` (e.g. internally-tagged objects).
-- You need what the old `repr` / `case_repr` / `default` / `rename_all` arguments did.
+- You need custom keys, conditional fields, computed fields, default values, or version migration.
+- You need a layout other than `legacy` or `flat` (e.g. internally-tagged objects).
 
 `impl ToJson for MyType with fn to_json(self) { ... }` and `impl FromJson for MyType with fn from_json(json) { ... }` are usually clearer than fighting the derive macro.

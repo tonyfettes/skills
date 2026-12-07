@@ -5,9 +5,10 @@ profiling or layout analysis shows boxing/allocation is a cost — eliminating
 per-value heap allocation in a hot path, or making a large `Array[T]` flat
 instead of an array of pointers. It changes representation, not semantics.
 
-All claims below were verified by reading generated C (`_build/<target>/<mode>/build/<pkg>/<pkg>.c`,
-see `toolchain.md`). When in doubt, re-verify the same way — the rules are
-strict and the error messages are the ground truth.
+All claims below were verified by reading generated C (build an executable or
+whitebox test and inspect `_build/.../<pkg>.c`; see `optimization.md`). When in
+doubt, re-verify the same way — the rules are strict and compiler diagnostics
+are the ground truth.
 
 ## What it does
 
@@ -15,7 +16,7 @@ strict and the error messages are the ground truth.
   target instead of being a heap object behind a pointer. No per-value `malloc`,
   no refcount drop.
 - `Array[T]` of a `#valtype T` is a **flat scalar array** (one contiguous
-  buffer, no per-element box or pointer) via `moonbit_make_scalar_valtype_array`.
+  buffer, no per-element box or pointer).
 - It is a **native-backend** concern; on JS/wasm it is a no-op layout hint.
 - `#valtype` does **not** appear in `.mbti` — it is an internal representation
   detail, so adding/removing it never changes the public API.
@@ -40,11 +41,6 @@ compiles so that `RGB::from_rgb` literally returns `uint32_t` — there is no wr
 struct. This is the key building block for the rules below.
 
 ## Field / payload rules (compile errors, error 4173)
-
-Re-verified on moonc 0.10.16 (native and wasm-gc). Earlier compilers (≤ 0.10.10)
-also rejected nested value types, more than 6 struct fields, and non-scalar
-enum payloads; all three now compile (the first two per the 0.10.11 changelog). What
-remains:
 
 | Declaration | Result |
 |---|---|
@@ -111,11 +107,9 @@ pattern-matchable across packages.
 
 ## Verifying
 
-Read the generated C (`toolchain.md` → Build artifacts):
+Read the generated C (`optimization.md` → "Golden rule"):
 
-- Transparent newtype: the constructor returns the bare scalar, e.g.
-  `uint32_t …RGB8from__rgb(int32_t, int32_t, int32_t)`.
-- `#valtype` enum: `struct …StyleColor { uint32_t tag; uint32_t size; union {…} payload; }`.
-- Flat array: allocation site shows `moonbit_make_scalar_valtype_array_raw(n, sizeof(T))`.
-- If a field/payload is still boxed, you'll see a `T*` pointer in the struct
-  instead of an inline `T`.
+- Transparent newtype: constructor returns the bare scalar (`uint32_t`).
+- `#valtype` enum: inline `{ tag, size, union payload }` struct rather than a pointer.
+- Flat array: allocation calls `moonbit_make_scalar_valtype_array_raw(n, sizeof(T))`.
+- Unboxed field/payload: stored inline as `T` rather than a `T*` pointer.

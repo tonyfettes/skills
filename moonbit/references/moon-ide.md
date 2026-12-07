@@ -2,10 +2,8 @@
 
 `moon ide` subcommands provide semantic navigation, API discovery, and refactoring for MoonBit projects. **Always prefer `moon ide` over manual `grep` / file searching** — the IDE tools understand MoonBit semantics, save tokens, and are more precise (grep picks up comments and unrelated matches).
 
-Exact lookup is `peek-def` and fuzzy search is `workspace-symbols`; there is
-no `goto-definition`. `rename` takes `--apply`; `hover`, `peek-def`,
-`find-references` and `workspace-symbols` take `--json`; `codelens` lists code
-lenses. Every subcommand also accepts a standalone `.mbtx` file.
+Exact definition lookup is `peek-def` and fuzzy symbol search is
+`workspace-symbols`. Every subcommand also accepts a standalone `.mbtx` file.
 
 Common flags on every subcommand: `--no-check` (skip the implicit
 `moon check` that refreshes the build graph first) and `--target <backend>`
@@ -112,8 +110,6 @@ the hovered token's 1-based span. Nothing at the position → non-zero exit
 with a message, no JSON.
 
 ## `moon ide peek-def` — definition context
-
-Better than `grep` (semantic, not textual):
 
 ```
 moon ide peek-def <symbol>                        # semantic query, module/workspace-wide

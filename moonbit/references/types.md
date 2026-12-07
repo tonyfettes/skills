@@ -33,21 +33,10 @@ pub struct Config { }
 ///|
 /// `pub(all)` — full access: read, pattern match, AND construct outside
 pub(all) struct Config2 { }
-
-///|
-/// `trait` (default) — abstract: only the name visible outside, sealed (no outside impls)
-trait MyTrait { }
-
-///|
-/// `pub trait` — readonly: methods callable outside, still sealed (no outside impls)
-pub trait ReadonlyTrait { }
-
-///|
-/// `pub(open)` — trait CAN be implemented for outside packages
-pub(open) trait Extendable { }
 ```
 
-Trait visibility has four levels (`priv` / abstract / readonly / `pub(open)`) — see `traits-methods.md` for the full table, sealed-trait semantics, and the fact that trait *impls* carry their own independent visibility.
+Traits have four visibility levels (`priv` / abstract / `pub` / `pub(open)`) and
+separate impl visibility — see `traits-methods.md`.
 
 ### `priv` fields in `pub struct`
 
@@ -62,9 +51,8 @@ pub struct Session {
 pub fn Session::open(id : Int) -> Session { { id, secret: "internal" } }
 
 // pkg consumer:
-// s.id                                       // ✓ OK
-// s.secret                                   // ✗ ERROR: Session has no field secret
-// let s : @base.Session = { id: 2, secret: "x" }  // ✗ cannot construct outside
+// let s = @base.Session::open(2)
+// s.id                                       // readable outside; `secret` is hidden
 ```
 
 **Public cannot depend on `priv`** — `pub struct X(Inner)` (or `pub fn` signatures) referencing a `priv Inner` fails with `[4046] A public definition cannot depend on private type`. Default `struct` (no modifier) is already abstract to outside packages, so it works as the inner of a `pub` newtype. Only reach for `priv` when you want the type name itself completely unnameable from other packages — and in that case, drop `pub` on the wrapper too and export it via a custom constructor `pub fn X::X(...)` or factory functions (the type becomes opaque in the `.mbti`).
@@ -123,9 +111,12 @@ pub(all) struct Config {
 }
 ```
 
-### Return structured types, not tuples
+### Prefer named return types
 
-Do **not** return tuples from functions — positional tuples like `(String, Bool)` or `(Int, Int, String)` hurt readability and force callers to remember field order. Define a named `struct` (or `enum` when outcomes are mutually exclusive) instead. Reserve tuple returns strictly for well-known pairs where order is universally understood, such as coordinates `(x, y)` or `(row, col)`.
+Return a named `struct` (or `enum` when outcomes are mutually exclusive) so call
+sites stay self-documenting without relying on field order. Reserve tuple
+returns strictly for universally understood pairs such as coordinates `(x, y)`
+or `(row, col)`.
 
 ### Custom struct constructors: `fn Type::Type(...)`
 
@@ -178,7 +169,7 @@ test "struct constructors" {
 }
 ```
 
-Unlike enum constructors, struct constructors can NOT be used in pattern matching. `async fn Type::Type(...)` declares an async constructor (callable from async code). This is why `Type::new` is fading from core APIs — prefer `fn Type::Type(...)` for new code (`Ref(x)`, `Map(...)`, `Buffer()` follow this pattern).
+Struct constructors are call-only (pattern match via record syntax). `async fn Type::Type(...)` declares an async constructor. Prefer `fn Type::Type(...)` for new type constructors (`Ref(x)`, `Map(...)`, `Buffer()` follow this pattern).
 
 ### enum
 
@@ -259,8 +250,8 @@ pub fn describe(event : @base.LogEvent[String]) -> String {
 - A `match` without a wildcard arm is a partial-match error — new constructors can always appear elsewhere.
 - Visibility sits on each `+=` block: `pub` constructors are matchable outside
   but not constructible (4036); `pub(all)` allows outside construction.
-  Declare constructors in `+=` blocks, not in the declaration itself
-  (`pub(all) extenum E { A }`).
+  Declare constructors exclusively in `+=` blocks separate from the type
+  declaration.
 
 ### `#non_exhaustive` enums
 
@@ -293,7 +284,7 @@ feature. Define types at toplevel.
 
 ### Newtype / tuple-struct
 
-Prefer a tuple struct for a newtype that wraps a single existing type (over a single-variant enum or single-field named struct, unless an API or matching shape requires otherwise). Access positional fields via `.0`, `.1`, etc. — NOT `._`. Single-field tuple structs wrapping a closure are directly callable (`h("hello")`, not `(h.0)("hello")`):
+Prefer a tuple struct for a newtype that wraps a single existing type (over a single-variant enum or single-field named struct, unless an API or matching shape requires otherwise). Access positional fields via `.0`, `.1`, etc. Single-field tuple structs wrapping a closure are directly callable (`h("hello")`):
 
 ```mbt check
 ///|
@@ -320,17 +311,11 @@ pub type UserId = Int                       // Int is aliased to UserId (symlink
 
 ### Derivable traits
 
-Most types can auto-derive standard traits with a `#derive(...)` attribute line above the declaration:
-
-| Trait | Enables |
-|---|---|
-| `Debug` | `debug_inspect()` for structural test/diagnostic output — the derivable default for your own data types. For interpolation of composed values use `\{Repr(value)}` |
-| `Show` | Specialized display strings (JSON, XML, user-facing text). Derive `Debug`, not `Show`, for debugging; write a manual `impl Show for T with fn output(self, logger) { ... }` only for genuine display formats |
-| `Eq` | `==`, `!=` |
-| `Compare` | `<`, `>`, `<=`, `>=` |
-| `ToJson` | `json_inspect()` for readable test output |
-| `FromJson` | JSON deserialization |
-| `Hash` | Map keys |
+Attach derives via `#derive(...)` directly above the declaration. Default to
+`#derive(Debug, Eq)` for data types, add `ToJson` when testing with
+`json_inspect()`, and write a manual `impl Show` for user-facing display
+formats. See `derive.md` for the full derivable-trait table, JSON options, and
+trait dispatch rules.
 
 ```mbt check
 ///|
@@ -348,40 +333,20 @@ priv enum Status {
 }
 ```
 
-**Best practice**: always derive `Debug` and `Eq` for data types; add `ToJson` if you test them with `json_inspect()`. Reserve `Show` for genuine display formats via a manual `impl`.
-
-Do **not** add `pub extend` lines for derived traits in the common case —
-operators, `debug_inspect`, `json_inspect`, `Repr(x)`, `Json(x)`, and
-`Trait::method(x)` all work directly through the trait (see `derive.md`).
-
 ---
 
 
-## Modeling absence: `Option`, not sentinels
+## Modeling absence with `Option`
 
-A value that may be missing is a `T?`. Do not invent an in-band sentinel
-(`""`, `-1`, `0`, an empty array) to mean "absent" or "failed" — the type
-system stops tracking it, `Some("")` and `None` collapse into one value, and
-every consumer must remember the convention.
-
-Litmus test: **if any downstream code branches on `== ""` / `.is_empty()` /
-`== -1` to decide "present or not", the type should have been `T?`** (or the
-producer should have raised).
+Represent a value that may be missing as `T?` so the type system distinguishes
+absence (`None`) from a valid empty value (`Some("")`). Litmus test: **whenever
+downstream code checks `== ""` / `.is_empty()` / `== -1` to decide "present or
+not", model the value as `T?`** (or raise a typed `suberror`).
 
 The example uses `moonbitlang/core/async/process` (see `references/async.md`).
 
 ```mbt nocheck
-// BAD: failure and absence collapse into "" — the caller cannot tell
-// "command failed" from "output was empty", and the error is swallowed.
-async fn git_output(dir : String, args : Array[String]) -> String {
-  let result = @process.run("git", args, cwd=dir, stdout=Collect) catch {
-    _ => return ""
-  }
-  guard result.exit_code == 0 else { return "" }
-  result.stdout_text().trim().to_owned()
-}
-
-// GOOD: absence is in the type; callers decide what a missing value means.
+// Absence is in the type; errors propagate, and callers decide what None means.
 async fn git_output(dir : String, args : Array[String]) -> String? {
   let result = @process.run("git", args, cwd=dir, stdout=Collect)
   guard result.exit_code == 0 else { return None }
@@ -389,35 +354,26 @@ async fn git_output(dir : String, args : Array[String]) -> String? {
 }
 ```
 
-The recurring shapes, with fixes:
+Apply `T?` consistently across boundaries:
 
-- **Return values**: a lookup or computation that can come up empty returns
-  `T?`; an operation whose failure carries information raises a typed
-  `suberror` (see `references/errors.md`). Never `return ""` on a failure
-  path.
-- **Struct fields**: a field that starts unset, or is optional in the data it
-  models, is `String?` — not `String` initialized to `""`. Same for `-1` ids
-  and empty-array placeholders meaning "not loaded yet".
-- **Parameters**: an optional argument whose absence matters downstream is
-  `arg? : T` (already typed `T?` inside; forward it with `arg?`), not
-  `arg? : String = ""` re-detected with `== ""` later.
-- **Decoding JSON/protocol input**: a missing required field is a decode
-  error — raise it. A missing optional field stays `None` and flows on as
-  `T?`. Defaulting a required field with `.unwrap_or("")` silently converts
-  protocol violations into plausible-looking data.
-- **`unwrap_or("")` / `unwrap_or(-1)`** are legitimate only at the last step
-  before display or serialization, where the default genuinely renders as
-  "nothing". Mid-pipeline flattening that a later check has to undo is the
-  bug.
-- **`catch { _ => "" }`** swallows the error AND corrupts the domain — handle
-  the error or let it propagate (see `references/errors.md`).
+- **Return values**: return `T?` for lookups or computations that can come up
+  empty; raise a typed `suberror` when failure carries diagnostic information
+  (see `references/errors.md`).
+- **Struct fields**: type optional or initially unset fields as `T?` (`String?`,
+  `Int?`, `Array[T]?`).
+- **Parameters**: declare optional arguments as `arg? : T` (bound as `T?` inside
+  and forwarded with `arg?`).
+- **Decoding JSON/protocol input**: raise a decode error for a missing required
+  field; keep missing optional fields as `None` (`T?`).
+- **Flattening defaults**: apply `unwrap_or(...)` only at the final display or
+  serialization boundary where the default genuinely renders as empty.
+- **Error paths**: handle or propagate errors explicitly rather than collapsing
+  them into placeholder values (see `references/errors.md`).
 
-What this rule does NOT forbid: `""` as a genuine domain value (an empty
-document, a platform's empty executable suffix), boundary validation that
-rejects empty input (`guard name.trim() != "" else { raise ... }`) — that is
-rejecting bad data, not encoding absence — and raw `#external` C pointer types
-exposing `is_null()` directly instead of wrapping every FFI return in `Option`
-(see `ffi/c.md`).
+Legitimate empty/null cases outside this rule: `""` as a genuine domain value
+(an empty document, an empty executable suffix), boundary validation rejecting
+empty input (`guard name.trim() != "" else { raise ... }`), and raw `#external`
+C pointers exposing `is_null()` directly (see `ffi/c.md`).
 
 ---
 

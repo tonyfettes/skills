@@ -8,18 +8,22 @@ profiling) is in `optimization.md`.
 
 ## Snapshot tests with the `inspect` family
 
-Snapshot tests are preferred — easy to update when behavior changes.
+Snapshot tests are preferred — write the assertion, then run `moon test --update`
+(or `-u`) to populate/refresh `content=` and `__snapshot__/` files, and review
+the diff before committing.
 
-- **Snapshot tests**: write `inspect(value)` / `debug_inspect(value)` / `json_inspect(value)`, then run `moon test --update` (or `-u`) to fill in `content=`.
-  - `inspect()` for values that implement `Show` (primitives, `String`, or types with a manual `impl Show`). Containers — `Option`, `Result`, `Array`, tuples, `Map` — go through `debug_inspect`
-  - `debug_inspect()` for any type that derives `Debug` — the default for your own data types
-  - `json_inspect()` for complex nested structures (uses `ToJson`, more readable output; a prelude function — `@json.inspect` no longer exists)
-  - Encouraged to inspect the **whole return value** when it's not huge — makes tests simple. Derive `Debug` and/or `ToJson` (or `impl Show`) on `YourType` accordingly.
-- **Update workflow**: after changing code that affects output, run `moon test --update`, review diffs in test files.
-- **Black-box by default**: call only public APIs via `@package.fn`. Use white-box tests (`*_wbtest.mbt`) only when private members matter. Unqualified calls to the package's own API in a black-box test (`_test.mbt`, doc tests, `.mbt.md`) warn `test_unqualified_package` (0025, on by default) — write `@pkg.sum_array(...)`, not `sum_array(...)`.
-- **Grouping**: Combine related checks in one `test "..." { ... }` block for speed and clarity.
-- **Panics**: Name tests with prefix `test "panic ..." {...}`. If the call returns a value, wrap it with `ignore(...)` to silence warnings.
-- **Comparing two computed values** is `@debug.assert_eq` — `inspect(x, content=...)` / `debug_inspect` are for literal expected content; never interpolate the expected value into `content="\{y}"`.
+| Helper | Use when |
+|---|---|
+| `inspect(value, content=...)` | Value implements `Show` (primitives, `String`, or manual `impl Show`) |
+| `debug_inspect(value, content=...)` | Data types deriving `Debug` (default for your own structs/enums and containers: `Option`, `Result`, `Array`, tuples, `Map`) |
+| `json_inspect(value, content=...)` | Complex nested structures (`ToJson` gives readable diffs; prelude function) |
+| `@test.Test::snapshot(filename=...)` | Full multi-line or pipeline output saved to `__snapshot__/<filename>` |
+
+- **Inspect whole values**: prefer snapshotting the entire return value when compact (derive `Debug` and/or `ToJson`, or implement `Show`, accordingly).
+- **Black-box by default**: call public APIs qualified with `@pkg.fn` (warning `test_unqualified_package`, 0025). Reserve `*_wbtest.mbt` for private invariants.
+- **Grouping**: combine related checks in one `test "..." { ... }` block for speed and clarity.
+- **Panics**: name tests with prefix `test "panic ..." { ... }` and wrap any non-`Unit` return value with `ignore(...)`.
+- **Comparing two computed values**: use `@debug.assert_eq`; reserve `inspect`/`debug_inspect` `content=` for literal snapshots.
 
 ## Skipping a test: `#skip`
 
@@ -59,11 +63,8 @@ pub fn sum_array(xs : Array[Int]) -> Int {
 MoonBit code in docstrings is type-checked and tested automatically (via `moon test --update`). In docstrings, `mbt check` blocks should only contain `test` or `async test`.
 
 **Doc tests are always blackbox.** They compile as black-box tests of the
-package, so a doc test can only call the public API — qualified with the
-package alias (`@stats.` above, for a package named `stats`) — and a doc test
-on a *private* definition cannot reference that definition (unbound
-identifier). Don't attach example tests to private items; test them via
-`*_wbtest.mbt` instead.
+package, so attach docstring examples to public APIs and qualify calls with the
+package alias (`@stats.` above). Test private items in `*_wbtest.mbt`.
 
 ## `.mbt.md` literate files
 
@@ -86,7 +87,7 @@ The code-fence language id controls handling — there are four:
 | `mbt nocheck` | displayed MoonBit, not compiled or tested |
 | `moonbit` | ordinary display block, not compiled or tested |
 
-Gotchas (verified with moon 0.1.20260629; re-verified on 0.1.20261016):
+Gotchas:
 
 - All `mbt check` blocks in one file share a scope — a `fn` in one block is
   visible to a `test` in a later block.
@@ -109,15 +110,14 @@ moonbit:
 ---
 ```
 
-Use `moonbit.import` to name importable packages directly (third-party
-entries take the form `username/module@version/package`). Use `moonbit.deps`
-(a `module: version` map) to declare module dependencies and let Moon
-synthesize imports — but note `deps` without `import` imports *all* packages
-of the module (legacy behavior, warns); prefer explicit `import`.
+Use `moonbit.import` to name importable packages explicitly (third-party entries
+take the form `username/module@version/package`). Prefer explicit `import` over
+bare `moonbit.deps` (which triggers legacy whole-module import warnings).
 
 ## Full-output snapshots with `@test.Test::snapshot`
 
-For tests where you want to capture the **entire output** of a process (codegen, formatter, renderer, parser pretty-printer), use `@test.Test` (`@test.T` no longer exists):
+To capture the **entire output** of a process (codegen, formatter, renderer,
+parser pretty-printer), use `@test.Test`:
 
 ```mbt nocheck
 test "record anything" (t : @test.Test) {
@@ -127,16 +127,9 @@ test "record anything" (t : @test.Test) {
 }
 ```
 
-Import `moonbitlang/core/test` (`for "test"`) or it warns `core_package_not_imported` (0071). `moon test --update` writes (and refreshes) the snapshot under `__snapshot__/<filename>` in the package. On subsequent runs, the test compares actual output to the saved file and fails on diff.
-
-### When to use this over `inspect`
-
-| Use | When |
-|---|---|
-| `inspect(value, content=...)` | The value implements `Show` (primitives or a manual `impl Show`) |
-| `debug_inspect(value, content=...)` | Your own data types — anything that derives `Debug` |
-| `json_inspect(value, content=...)` | Nested structures; `ToJson` produces clearer diff |
-| `@test.Test::snapshot(filename=...)` | Output is multi-line/binary-ish; or you want to record a whole pipeline run, not a single value |
+Import `moonbitlang/core/test` (`for "test"`) to avoid `core_package_not_imported`
+(0071). `moon test --update` writes and refreshes `__snapshot__/<filename>` in
+the package; subsequent runs diff actual output against the committed file.
 
 ### Constraints
 
@@ -163,7 +156,7 @@ Other options: `seed?`, `max_size?`, `max_shrinks?`, `filter?`, `observe?`
 result as a value instead of raising, so it can be snapshotted — the way to
 test a generator or shrinker.
 
-### Custom generators: wrap the type, don't derive on it
+### Custom generators: wrap in a test-local newtype
 
 `#derive(@quickcheck.Arbitrary, @quickcheck.Shrink)` works, but must sit on the
 type definition — deriving on a production type makes its package depend on
@@ -191,8 +184,9 @@ impl @quickcheck.Shrink for Small with fn shrink(self) {
 Lambda parameters cannot be patterns, so unwrap with `let` on the first line:
 `(pair : (Small, Small)) => { let (Small(a), Small(b)) = pair; ... }`.
 
-`impl @quickcheck.Shrink for T` with no body is legal and means "never shrink"
-— avoid it: failures then report the raw random input.
+Always provide a `fn shrink(self)` body on `@quickcheck.Shrink` so failures
+shrink to a minimal counterexample (an empty `impl` skips shrinking and reports
+raw random inputs).
 
 ### Shrinking recursive types
 
@@ -239,43 +233,23 @@ produces near-misses on purpose. Restore the code afterwards.
 - **Expected success**: call the raising function directly — if it unexpectedly raises, the test fails with the actual error.
 - **Expected failure**: use `@test.expect_error(() => f())` (async: `@test.expect_error_async`) from `moonbitlang/core/test` — it fails the test if `f` does not raise and returns the concrete error `E` for direct assertions (`assert_true(@test.expect_error(() => f()) is EmptyTitle)` or `debug_inspect(..., content=...)`). Use `@test.assert_raise` / `@test.assert_raise_async` when only asserting that a call raises.
 
-**Never use `abort(...)` in a test** — not even for a "this can't happen" branch
-(e.g. an unreachable arm added only to make a `catch` exhaustive). `abort` panics
-the test runner instead of producing a test failure, and it usually signals a
-design smell in the code under test rather than a real test need.
+Handle unexpected errors in tests by propagating or calling `fail(...)` (which
+reports a structured test failure rather than crashing the test runner):
 
-Prefer, in order:
+1. **Re-raise / let it propagate.** A `test` block can raise, so catch only the
+   variant you actually handle and re-raise the rest (`e => raise e`). If an
+   over-broad error type forces spurious `catch` arms, narrow the error type to
+   its domain.
+2. **`fail("...")`** when stopping a test with a message (e.g. a pattern guard
+   did not match).
 
-1. **Re-raise / let it propagate.** A `test` block can raise, so don't catch
-   what you don't assert on. If a `catch` was added only to satisfy
-   exhaustiveness over an error you don't expect, re-raise it (`e => raise e`) so
-   an unexpected error fails the test with its real value, or restructure so the
-   call propagates directly. An over-broad error type that forces spurious arms
-   is itself the thing to fix (often: the error variant belongs in a different
-   layer — keep each error set narrow to its domain).
-2. **`fail("...")`** when you genuinely need to stop a test with a message (e.g.
-   a value that should have matched a pattern didn't). `fail` produces a test
-   failure; `abort` produces a crash.
-
-```moonbit nocheck
-// Anti-pattern: panics the runner, and the WrongAtlas arm only exists because
-// the error type is too wide for this call site.
+```mbt nocheck
+// Narrow the error type when possible, or re-raise unexpected variants:
 let r = atlas.reserve(w, h) catch {
   AtlasFull => { full = true; break }
-  WrongAtlas => abort("reserve never raises WrongAtlas")  // ✗
-}
-
-// Better: narrow the error so reserve only raises AtlasFull (fix the design), or
-// re-raise the unexpected case so it surfaces as a real failure.
-let r = atlas.reserve(w, h) catch {
-  AtlasFull => { full = true; break }
-  e => raise e                                            // ✓ propagate
+  e => raise e
 }
 ```
-
-## Update workflow
-
-`moon test --update` (or `-u`) writes/refreshes snapshots for both `inspect` content and `@test.Test::snapshot` files. Review the resulting diff in test files / `__snapshot__/` before committing.
 
 ## Code coverage
 
@@ -298,8 +272,8 @@ moon coverage analyze -- -f caret -F path/to/file.mbt   # caret marks under unco
 moon coverage analyze -p mymod/mypkg -- -f summary      # limit to one package
 ```
 
-Workflow: run it, then drive uncovered branches through the **public API** (add
-tests, don't contort the code). See `refactoring.md` for the full loop.
+Workflow: run it, then add black-box tests through the **public API** to drive
+uncovered branches.
 
 ### Manual pipeline (test, then report)
 

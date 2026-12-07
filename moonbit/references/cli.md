@@ -1,12 +1,10 @@
 # MoonBit CLI Programs
 
 Command-line argument parsing with the stdlib `@argparse`, plus process
-arguments and environment variables via `@env`. All verified with moon
-0.1.20260629; examples re-checked on moon 0.1.20261016 (moonc v0.10.16).
-Both packages need explicit `moon.pkg` imports — using a core package without
-one warns `core_package_not_imported`.
+arguments and environment variables via `@env`. Both packages need explicit
+`moon.pkg` imports (else warning `core_package_not_imported`, 0071).
 
-## Argument parsing: `@argparse` (stdlib — never hand-roll an argv loop)
+## Argument parsing: `@argparse` (stdlib)
 
 `moonbitlang/core/argparse` ships with the stdlib (no external dependency)
 and is the first choice for CLI parsing. It is declarative, clap-style:
@@ -31,7 +29,7 @@ let patterns = m.values.get("patterns").unwrap_or([])
 - `Command::parse(argv? : ArrayView[String], env? : Map[String, String]) -> Matches raise`
   **raises** on invalid input — unknown flags, missing option values, arity
   violations (e.g. `ValueRange(lower=1)` rejects zero positionals). Let the
-  error propagate or catch it to print usage; do not pre-validate by hand.
+  error propagate or catch it to print usage.
 - Read results from `Matches.flags : Map[String, Bool]` and
   `Matches.values : Map[String, Array[String]]` (options and positionals both
   land in `values`).
@@ -49,6 +47,5 @@ let argv : Array[String] = @env.args()
 let home : String? = @env.get_env_var("HOME")
 ```
 
-Prefer these over `moonbitlang/x/sys` duplicates (`get_cli_args`, ...) — the
-`x` package predates the core equivalents (see the `moonbitlang/x` rule in
-`SKILL.md`).
+Use `@env` from core for CLI args and environment variables (see the core-first
+rule in `SKILL.md`).

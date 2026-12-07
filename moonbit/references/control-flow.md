@@ -23,9 +23,6 @@ test "expressions return values" {
 }
 ```
 
-(Don't use a two-arm Option `match` to demonstrate this — for Options, use
-`unwrap_or` / `if x is Some(v)` / `guard x is Some(v) else`; see `language.md`.)
-
 ### Pipe operator `|>`
 
 `x |> f` is `f(x)`; `x |> f(y)` inserts `x` as the **first** argument — `f(x, y)`.
@@ -49,10 +46,9 @@ test "pipe" {
 
 The reverse pipe `f <| x` is `f(x)` (right-associative). It reads well for
 DSL-ish trailing arguments — e.g. `h1 <| [ ... ]` in rabbita views, and similar
-patterns in `moonbitlang/async` code. To pipe into a non-first argument, use an
-arrow lambda — the body needs braces (or parenthesize the whole lambda):
-`x |> y => { f(a, y) }`. A bare `x |> y => f(a, y)` is a parse error. The
-braced body may call async functions.
+patterns in `moonbitlang/core/async` code. To pipe into a non-first argument,
+use a braced arrow lambda `x |> y => { f(a, y) }` (or parenthesize the whole
+lambda); the braced body may call async functions.
 
 ### Functional `for` loop
 
@@ -125,12 +121,11 @@ Writing good invariants:
 3. **Edge cases with `||`** — e.g. `i == 0 || arr[i-1] < value`.
 4. **Reasoning covers three aspects** — Preservation (each `continue` maintains invariants), Termination (decreasing measure), Correctness (invariants at exit imply postcondition).
 
-### State loops: functional `for`, not `loop`
+### State loops with functional `for`
 
-Write a state loop (not `loop (a, b) { pattern => ... }`) as a functional
-`for` with one binder per state value,
-`match` inside the body, `continue` with the new state, and an explicit
-`break value` for the result:
+Write state loops as a functional `for` with one binder per state value, `match`
+inside the body, `continue` with the new state, and an explicit `break value`
+for the result:
 
 ```mbt check
 ///|
@@ -163,8 +158,7 @@ fn find_pair(arr : Array[Int], target : Int) -> (Int, Int)? {
 }
 ```
 
-For an infinite loop, write `for ;; { ... }` — `for { ... }` is not the
-infinite-loop form.
+Write infinite loops as `for ;; { ... }`.
 
 ### `while` returns a value
 
@@ -250,12 +244,10 @@ test "labelled block" {
 ```
 
 Rules:
-- `continue label~` cannot target a block label — compile error 4112 ("Use
-  `break label~` to exit this block"). `continue` is for loop labels only.
-- A declared-but-never-broken block label warns (`unused_block_label`, 0037)
-  — remove the label rather than suppressing the warning.
-- As with labelled loops, keep the trailing `~` on both ends: `break label`
-  without `~` is parsed as breaking with the *value* `label`.
+- `continue label~` targets loop labels only; on a block label it fails with
+  error 4112 (exit blocks with `break label~`).
+- Remove unused block labels (warning `unused_block_label`, 0037).
+- Trailing `~` applies here just as in labelled loops above.
 
 ## `defer` — scope-exit cleanup
 

@@ -63,19 +63,10 @@ import {
 }
 ```
 
-`source` is a top-level `moon.mod` field. Current `moon fmt` normalizes
-`source` out of `options(...)` and rewrites it as `source = "src"`.
-
-Use `moon add moonbitlang/x@0.4.6` and `moon remove moonbitlang/x` to manage the
-`import` block instead of editing dependency versions by hand. For FFI/native
-modules, set `preferred_target = "native"` so `moon build`/`moon test`/`moon run`
-default to native.
-
-**Legacy JSON manifests are rejected.** Since moon 0.1.20261016 ordinary
-commands fail on `moon.mod.json` / `moon.pkg.json` with "no longer supported.
-Run `moon fmt` to migrate". `moon fmt` converts them to `moon.mod` /
-`moon.pkg` (deleting the JSON files) — run it, review the diff, commit. Never
-create new JSON manifests.
+Manage the `import` block with `moon add` / `moon remove` (and `moon fmt` to
+normalize `source = "src"` and migrate any legacy JSON manifests to
+`moon.mod`/`moon.pkg`). Set `preferred_target = "native"` for FFI/native
+modules so `moon build`/`moon test`/`moon run` default to native.
 
 ## `moon.work` (workspace manifest)
 
@@ -103,15 +94,12 @@ target a single module (e.g. `moon publish`) must run inside that member, e.g.
 `moon -C mod_a publish`.
 
 **Mixed-target workspaces** (e.g. a js client + native server): bare
-`moon check/test/build` falls back to the default backend (`wasm` on moon
-0.1.20261104; `wasm-gc` on ≤ 0.1.20261016) and errors with "package(s) do
-not support target backend '...'" — always pass `--target js|native`
-explicitly, and run both targets for shared packages (protocol types etc.).
-Do NOT refresh interfaces with `moon info --target X` in a multi-target
-package: it rewrites `pkg.generated.mbti` to that target's specialized
-surface; use default-target `moon info` and revert any target-specialized
-`.mbti` diffs. Note also that `moon check` only checks the current platform's
-`#cfg` branch — `--target all` covers backends, not operating systems.
+`moon check/test/build` defaults to `wasm`, so pass `--target js|native`
+explicitly and run both targets for shared packages. In multi-target packages,
+refresh interfaces with bare `moon info` (default target, without `--target`)
+so `pkg.generated.mbti` preserves the full surface, and revert any
+target-specialized `.mbti` diffs. Note that `moon check --target all` covers
+backends on the current OS, not other operating systems' `#cfg` branches.
 
 ## `moon.pkg` (package configuration)
 
@@ -141,12 +129,10 @@ only supports selected backends: `"native"` (single), `"+js+wasm-gc"` (explicit
 set), `"+all-js"` (all except js). `moon.mod` accepts the same field; the
 effective set is the module∩package intersection.
 
-Declare a backend only when the package has a real implementation there. Do
-not widen `supported_targets` by adding a per-target file whose functions
-return `None`/failure ("fail-closed stubs") for something the backend cannot
-do — leave the package, and everything that depends on it, off that backend.
-Replacing an FFI call with a portable one that works on the new backend is a
-real implementation and is fine.
+List a backend in `supported_targets` only when the package has a real
+implementation there — leave unsupported backends off `supported_targets`
+rather than adding fail-closed stub files that return `None`/failure. Replacing
+an FFI call with a portable implementation is a real implementation and is fine.
 
 ```
 supported_targets = "native"
@@ -190,10 +176,8 @@ options(overrides: [ "moonbitlang/dummy_abort/abort_show_msg" ])
 ```
 
 A package declares `virtual(...)` at most once — `has_default` and
-`implement` cannot be combined. Consumers that don't list an override get the
-default implementation (if `has_default` is true). The old spellings
-`options("virtual": { "has-default": ... })` / `options(implement: ...)` are
-still accepted and rewritten by `moon fmt`.
+`implement` cannot be combined. Consumers without an override get the default
+implementation when `has_default` is `true`.
 
 ## Package importing & aliases
 
@@ -237,29 +221,23 @@ A package should own the public concrete types whose constructors, fields, patte
 
 Re-exporting a type from a non-internal public package works: MoonBit implicitly loads the owning package for method lookup, so users can name a value `@foo.X` and still call methods owned by `@bar.X`.
 
-**Do not put public concrete types in `internal/*` and recover them via `pub using`.** External users do not get implicit method-owner loading for internal packages, so `x.method()` can fail even when `x` is typed as the facade's re-exported type. It also muddies constructors, generated interfaces, and privacy boundaries.
+**Define public concrete types in the facade or a non-internal public package.**
+External callers do not get implicit method-owner loading for `internal/*`
+packages, so `x.method()` can fail when a public concrete type lives in
+`internal/*` and is re-exported via `pub using`.
 
 - Good: `pub using @parser { parse }`, `pub using @dom { type Node, to_markdown }` where `@parser` / `@dom` are public packages that own those APIs.
 - Acceptable: `pub using @impl { decode_entities }` — a **value** from an internal package, if its signature exposes no internal types and it is intentionally public API.
-- Avoid: `pub using @internal_impl { type X }` for a public concrete type. If `X` is public, define it in the facade or a public package; if truly internal, don't expose it.
 
-When you need to translate internal helper results into public types, enforce public defaults, or hide internal helper types, write an explicit wrapper instead of `pub using`. Practical rule: if a public function returns `X` and users inspect, construct, match, or call methods on `X`, then `X` belongs in the facade package (or a public package it re-exports); helper packages under `internal/*` should keep their types internal or return simple helper result types.
+When translating internal helper results into public types, enforcing public defaults, or hiding internal types, write an explicit wrapper in the public package. Keep `internal/*` types internal or limited to simple helper results.
 
-## Standard library (moonbitlang/core)
+## Standard library (`moonbitlang/core`)
 
-The `moonbitlang/core` module is always available without adding it to
-`moon.mod` dependencies. Ordinary core packages still need explicit `moon.pkg`
-imports for package aliases such as `@utf8`, `@json`, or `@argparse`; add imports
-like `"moonbitlang/core/encoding/utf8"` when the compiler reports a missing or
-implicit core package. Both directions warn on moonc v0.10.16: naming `@json` /
-`@test.Test` / `@bench.T` without the import is `core_package_not_imported`
-(0071) — `#derive(FromJson)` counts as using `@json` — and an import used only
-through a prelude name (e.g. `Buffer()` with `core/buffer` imported) is
-`unused_package` (0029).
-
-The stdlib includes `@argparse` (`import { "moonbitlang/core/argparse" }`) —
-the first choice for CLI argument parsing; never hand-roll an argv loop. API
-guide and examples: `references/cli.md`.
+`moonbitlang/core` is always available without a `moon.mod` dependency, while
+ordinary core packages (`@utf8`, `@json`, `@argparse`, `@test`, `@bench`)
+require explicit `moon.pkg` imports (note: `#derive(FromJson)` counts as using
+`@json`; prelude names like `Buffer()` need no import — see warnings `0071` and
+`0029` under "Warning control" below).
 
 ## Creating packages
 
@@ -324,9 +302,7 @@ matrix with `moon check --deny-warn --target all` and `moon test --target all`.
 
 ## Link configuration
 
-`link` lives inside `options(...)` with quoted keys. There is **no**
-top-level `link(...)` declaration — `link(native(...))` is a parse error
-("unexpected token native").
+Place `link` inside `options(...)` with quoted backend and option keys:
 
 ```
 options(
@@ -386,16 +362,13 @@ In `moon.mod` / `moon.pkg`, use the top-level `warnings` field.
 ```
 warnings = "+unnecessary_annotation"  // enable warning 73
 warnings = "+73"                      // equivalent
-warnings = "-2-29"                    // disable unused variable and unused package
 warnings = "@deprecated"              // promote a warning to a fatal error
-warnings = "@alert-alert_unsafe"      // all alerts fatal, except category `unsafe` disabled
+warnings = "@alert-alert_unsafe"      // all alerts fatal, except category `unsafe`
 ```
 
-Prefixes: `-` disable, `+` enable, `@` enable and treat as error. Alerts
-(warning 14) fire on APIs marked `#alert(<category>, "msg")` (every caller,
-including same-package) or `#internal(<category>, "msg")` (callers in other
-modules), as well as `#visibility(...)`; control one category with
-`alert_<category>` or all at once with `alert`. See `refactoring.md`.
+Prefixes: `+` enable, `@` enable as error, `-` disable (keep warnings fixed at
+their source rather than disabling them). For `#alert` / `#internal` /
+`#visibility` alert categories (`alert_<category>`), see `refactoring.md`.
 
 Use the same values on the command line with `--warn-list`:
 
@@ -404,7 +377,7 @@ moon check --warn-list +unnecessary_annotation
 moon check --warn-list +73
 ```
 
-Common warning numbers (moonc v0.10.16 defaults):
+Common warning numbers (current defaults):
 - `1` — unused function/value
 - `2` — unused variable
 - `11` / `partial_match` — partial pattern matching (**error** by default)
@@ -434,8 +407,8 @@ dev_build(rule: "embed", input: "data.txt", output: "embedded.mbt")
 - `rule` can also live in `moon.mod` (module-level, visible to every package);
   lookup checks the package's own `moon.pkg` first, then `moon.mod`.
 - Safety: pre-build does NOT run when the package is consumed as a dependency —
-  commit the generated outputs so downstream builds work.
-- Generated outputs are skipped by `moon fmt` automatically.
+  commit the generated outputs so downstream builds work (they are skipped by
+  `moon fmt` automatically).
 
 Moon does not run `moonlex` / `moonyacc` on `.mbl` / `.mby` files
 automatically: declare them as a `dev_build` input with an explicit generator rule (an undeclared `.mbl`/`.mby`

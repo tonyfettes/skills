@@ -18,12 +18,12 @@ editing C FFI bindings or stubs.
 ```mbt check
 ///|
 test "bytes literals and indexing" {
-  let b0 : Bytes = b"abcd"
-  let b1 : Bytes = b"abcd"                  // always use the b" prefix
-  let b2 : Bytes = [0xff, 0x00, 0x01]       // array literal overloading
+  let b0 : Bytes = b"abcd"                  // `b"..."` prefix for byte literals
+  let b1 : Bytes = [0xff, 0x00, 0x01]       // array literal overloading
   guard b0 is [b'a', ..] && b0[1] is b'b' else {
     fail("unexpected bytes content")
   }
+  ignore(b1)
 }
 ```
 
@@ -41,10 +41,9 @@ test "bytes literals and indexing" {
 `MutArrayView[Byte]` comes from `data.mut_view(...)` and writes through to the
 underlying array; `Buffer()` (the prelude constructor) accumulates writes and yields `Bytes`. `Buffer()` alone needs no
 import; a `moonbitlang/core/buffer` import that only the prelude name uses
-warns `unused_package` (0029) — import it only to write `@buffer.Buffer`. Text
-goes in with an explicit encoding (`write_string_utf8`, `write_char_utf8`,
-`write_string_utf16le`): `Buffer` has no `write_string` / `write_char` or `Logger` impl — use
-`StringBuilder` for `Logger` APIs:
+warns `unused_package` (0029) — import it only to write `@buffer.Buffer`. Encode text into `Buffer` with an
+explicit encoding (`write_string_utf8`, `write_char_utf8`,
+`write_string_utf16le`); use `StringBuilder` when you need a `Logger`:
 
 ```mbt check
 ///|

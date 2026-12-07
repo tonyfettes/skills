@@ -36,8 +36,7 @@ Success message: `API token saved to ~/.moon/credentials.json`.
    ```
 
 5. Run the usual pre-commit pass: `moon fmt`, `moon info`, `moon test`.
-6. **Not `private = true`** in `moon.mod` — `moon publish` (even `--dry-run`)
-   refuses private modules.
+6. **Publishable**: omit `private = true` in `moon.mod` (`moon publish`, including `--dry-run`, refuses private modules).
 
 `moon package` / `moon publish` run `moon check`, so the package zip includes
 each package's freshly generated `pkg.generated.mbti`.
@@ -75,10 +74,8 @@ build/*
 
 Details that bite:
 
-- `exclude` / `include` in `moon.mod` are a hard error, not a warning: a
-  manifest that still carries either one fails to load for every command
-  (`exclude` is no longer supported in module manifests; use `.gitignore` or
-  `.moonignore` to control packaged files).
+- Package filtering lives exclusively in `.gitignore` / `.moonignore` (manifest
+  `exclude`/`include` fields fail to load).
 - Because `.moonignore` *replaces* the same directory's `.gitignore` instead of
   adding to it, repeat the entries you still need: adding a `# comment`-only
   `.moonignore` immediately packages files that `.gitignore` had been hiding.
@@ -107,24 +104,22 @@ options(
 )
 ```
 
-## Dependency tooling
+## Dependency & binary tooling
+
+For `moon add`/`remove`/`update`/`search`/`view`/`fetch`, see `project-config.md`.
 
 - `moon tree` — display the dependency tree of the current module
   (`--package [--target <backend>]` for package imports, `--json` for tooling).
-- `moon search <keyword>` / `moon view <user/module> [--versions]` — find
-  modules and inspect releases (including deprecation reasons).
 - `moon deprecate <user/module> --reason "..."` (`--undo` to restore,
   `--dry-run` to preview) — mark **all** published versions of your module
   deprecated; advisory only, consumers get a warning but MVS is unaffected.
-- `moon update` — refresh the registry index (do this when a freshly published
-  version isn't found).
 - `moon install <source>` — install a **binary package** globally (to
   `~/.moon/bin/` by default, override with `--bin <dir>`). Source can be a
   local path, a git URL (`--rev/--branch/--tag`), or a registry path
   `user/module/pkg[@version]`; append `/...` to install all matching main
   packages. Only executable packages (`pkgtype(kind: "executable")`) are
-  installable. `moon install` requires a source — bare `moon install` no
-  longer syncs project deps (`moon check/build/test` do that automatically).
+  installable; `moon check`/`build`/`test` sync project dependencies
+  automatically.
 - `moon upgrade [--dev]` — upgrades the **toolchain** (moon/moonc), not module
   dependencies; `--dev` installs the latest development version, `-f` forces.
   To bump a dependency, `moon add user/module@version` again.

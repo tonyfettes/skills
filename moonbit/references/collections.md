@@ -26,10 +26,7 @@ type (nested arrays, structs) every cell aliases one object — use
 
 ```mbt check
 ///|
-test "FixedArray::make shares one object" {
-  let grid = FixedArray::make(2, FixedArray::make(2, 0))
-  grid[0][0] = 1
-  inspect(grid[1][0], content="1")      // ⚠️ both rows are the SAME inner array
+test "FixedArray::makei allocates distinct elements" {
   let ok = FixedArray::makei(2, _i => FixedArray::make(2, 0))
   ok[0][0] = 1
   inspect(ok[1][0], content="0")        // makei creates one object per index
@@ -66,7 +63,7 @@ This is the construction-side counterpart of the `..` rest pattern.
 ///|
 test "map literals and common operations" {
   let map : Map[String, Int] = { "a": 1, "b": 2, "c": 3 }
-  let empty : Map[String, Int] = Map([])                // bare `{}` warns ambiguous_braces (0082)
+  let empty : Map[String, Int] = Map([])                // avoids ambiguous_braces (0082)
   let sized : Map[String, Int] = Map([], capacity=64)
   let from_pairs : Map[String, Int] = Map::from_array([("x", 1), ("y", 2)])
 
@@ -133,11 +130,11 @@ place (`mv[i] = x`, overlap-safe `blit_from_array`, and in-place `sort` /
   `mv.exact_view(...)`, and `mv.unsafe_view(...)` return **`ArrayView[T]`**,
   not `MutArrayView[T]`. Call `mv.mut_view(start?, end?)` again for a mutable
   sub-slice.
-- **No structural mutation while a view is live**: resizing an `Array`
-  (`push`/`pop`/`clear`/`truncate`) does not update existing `ArrayView` or
-  `MutArrayView` bounds/buffers — once the array grows into a new buffer,
-  writes through `MutArrayView` no longer reach the array, and reads may see
-  stale/removed elements (or `undefined` on JS past current length).
+- **Finish structural mutations before taking a view (or `.to_owned()` first)**:
+  resizing an `Array` (`push`/`pop`/`clear`/`truncate`) does not update existing
+  `ArrayView` or `MutArrayView` bounds/buffers — once the array grows into a new
+  buffer, writes through `MutArrayView` no longer reach the array, and reads may
+  see stale/removed elements (or `undefined` on JS past current length).
 
 ### Other core view entry points
 
@@ -184,12 +181,8 @@ test "views, MutArrayView, and slicing modes" {
 }
 ```
 
-Use views for:
-- Rest patterns (`[first, .. rest]`)
-- Passing read-only (`ArrayView`/`StringView`/`BytesView`) or in-place mutable (`MutArrayView`) slices without allocation
-- Avoiding copies of large sequences
-
-Convert back with `.to_owned()` when you need ownership (works on all view types, including `MutArrayView`). Not `.to_string()` (display path) or `.to_array()` — see the `trim`/`StringView` section in `strings-regex.md`.
+Views are also produced by rest patterns (`[first, .. rest]`). Materialize any
+view (including `MutArrayView`) back to an owned container with `.to_owned()`.
 
 
 ## Iterators: `Iter[T]` and `Iter2[A, B]`
@@ -248,15 +241,11 @@ test "iter protocol" {
   }
   inspect(acc, content="3")
 
-  // single-pass: next() advances shared state; consumed iterators don't reset
+  // single-pass: next() advances shared state; request a fresh iter() to traverse again
   let it = [10, 20, 30].iter()
   debug_inspect(it.next(), content="Some(10)")
   debug_inspect(it.collect(), content="[20, 30]")
   debug_inspect(it.next(), content="None")
 }
 ```
-
-**Single-pass**: once consumed (via `next()`, `each`, `fold`, `collect`, ...)
-an `Iter` cannot be reset — request a fresh one from the source to traverse
-again.
 

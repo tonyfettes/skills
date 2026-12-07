@@ -181,8 +181,7 @@ Match packed bit fields directly out of `Bytes`, `BytesView`, `Array[Byte]`,
 
 Rules and gotchas:
 
-- **Always specify `be` or `le` explicitly**: omitting endianness (`u4(x)`) or
-  using unaligned little-endian widths (`u4le(x)`) is deprecated (warning 0027).
+- **Always specify `be` or `le` explicitly** (with byte-aligned widths `8, 16, ..., 64` for `le`; omitting endianness or using sub-byte `le` triggers warning 0027).
 - **Exact length vs `..`**: without `..`, the pattern must consume the entire
   input exactly; a shorter buffer simply fails the match arm (no panic).
 - **Byte alignment for bound `.. rest`**: an anonymous trailing `..` may follow
@@ -238,7 +237,7 @@ etc. — `const` identifiers are not allowed as map-pattern keys):
 - **Optional keys `"k"? : pat`**: looks up `"k"` as `V?` (`Some(v)` if present,
   `None` if absent). Write `"missing"? : None` to assert absence, or
   `"opt"? : val` to bind `val : V?`.
-- **Match any map**: `{ .. }` (avoid bare `{}`, warning 0082).
+- **Match any map**: `{ .. }`.
 
 ```mbt check
 ///|
@@ -259,8 +258,7 @@ test "map patterns" {
 
 ## JSON patterns
 
-Prefer pattern matching over the deprecated `Json::as_*` / `Json::item` /
-`Json::value` methods. The prelude `Json` enum is:
+Pattern-match `Json` directly against its constructors and overloaded literals. The prelude `Json` enum is:
 
 ```mbt nocheck
 pub enum Json {
@@ -290,9 +288,9 @@ in `Map` patterns.
    `repr~ : String?` field; omitting `..` warns `missing_pattern_arguments`
    (0021). Use `Number(n, repr=Some(raw))` when you need the original source
    spelling from `@json.parse(..., preserve_number_repr=true)`.
-3. **JSON object patterns are always open (like `Map`).** Always include `..`
-   (omitting it warns 0041 and still matches objects with extra keys). Check
-   `Object(m) if m.length() == N` when exact keys are required.
+3. **JSON object patterns follow the same open-pattern rule as `Map` above**:
+   always include `..`, and guard `Object(m) if m.length() == N` when exact keys
+   are required.
 
 ```mbt check
 ///|

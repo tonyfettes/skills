@@ -33,9 +33,9 @@ Lower-level packages must not import higher-level ones. If the split would creat
 
 ### `internal/` packages
 
-Code under `<pkg>/internal/...` is only importable from `<pkg>` and its descendants. Use this for helpers that should not leak into your public API.
-
-Do not move a **public concrete type** into `internal/*` and recover it with `pub using` from a facade — external users don't get implicit method-owner loading for internal packages, so `x.method()` can fail on the re-exported type. Public types belong in the package users name or a non-internal public package it re-exports; see "Type ownership" in `project-config.md`.
+Put non-public helpers under `<pkg>/internal/...` and keep public concrete types
+owned by a public package — see "`internal/` packages" and "Type ownership" in
+`project-config.md`.
 
 ## Evolving public APIs (migration shims)
 
@@ -109,15 +109,11 @@ call sites that will break, so `moon check` output is the migration worklist.
 Omitting `msg` on the `alias` form makes the old label a silent, permanent
 alias — include `msg` when you intend to remove it.
 
-### Trait methods on the type: `extend` (compatibility shims only)
+### Trait methods on the type: `extend` shims
 
-On `moonc v1.0.0-rc1`, `pub impl` and `#derive(...)` methods are no longer
-implicitly promoted to dot-methods on `T` (calling `x.m()` without `extend` is
-E4015). For new types and derived traits, **do not add `pub extend` in almost
-all cases** — callers use operators (`==`, `<`), `debug_inspect`, `Json(x)`, or
-`Trait::m(x)`. Use `pub extend` only when migrating an existing published API
-whose downstream callers rely on `x.m()`, or when a dot-method is deliberately
-part of the API:
+Derived traits and `pub impl`s dispatch through traits directly (see
+`derive.md`). Add `pub extend` only when exposing a deliberate dot-method API
+or keeping a `#deprecated` compatibility shim for downstream callers:
 
 ```mbt nocheck
 pub extend Reverse with Eq::{equal}          // deliberately keep `x.equal(y)` as a method
@@ -147,8 +143,7 @@ pub(all) struct Point {
 
 `change_to="readonly"` flags construction and field mutation;
 `change_to="abstract"` additionally flags pattern matching and field access.
-Pass the message positionally — the `message=` keyword form crashed the
-compiler on moon 0.1.20260629.
+Pass the message as a positional string argument.
 
 ### Warning on use: `#alert` and `#internal`
 
@@ -181,21 +176,13 @@ opts in; pick another category if you need the warning visible out of the box.
 
 ## Coverage-driven gap filling
 
-`moon coverage analyze` runs tests with coverage instrumentation and reports
-results in one step — reach for it **after** `moon test` is green and you want
-to know which branches are still untested.
+After `moon test` is green, use `moon coverage analyze` (see `testing.md` "Code
+coverage" for flags, report formats, and `#coverage.skip`):
 
-```bash
-moon coverage analyze -- -f summary                            # per-file %
-moon coverage analyze -- -f caret -F path/to/file.mbt          # caret marks under uncovered lines
-```
-
-Workflow:
-1. Run `moon coverage analyze -- -f summary` to collect coverage and find the lowest-coverage file.
-2. Run `moon coverage analyze -- -f caret -F <file>` to see which lines/branches are missed (or `moon coverage report -f caret -F <file>` to reuse data from `moon test --enable-coverage` without re-running tests).
-3. Add a black-box test through the public API that drives the missing branch. Avoid making something `pub` just to test it — that's an API regression dressed as test work.
-
-To exclude a function from coverage stats, use `#coverage.skip` — see `testing.md` ("Code coverage"; deprecated functions are excluded automatically).
+1. Find the lowest-coverage file with `moon coverage analyze -- -f summary`.
+2. Inspect missed branches with `moon coverage analyze -- -f caret -F <file>`.
+3. Drive missing branches via black-box tests through the public API, keeping
+   implementation helpers private.
 
 ## Style refactors that pay for themselves
 
@@ -280,62 +267,31 @@ Once the state lives in the loop header, you can attach a `where { proof_invaria
 ## Review-driven readability rules
 
 When writing or addressing review feedback for MoonBit code, apply these
-readability checks across the touched file, not just the exact commented line:
+readability checks across the touched file (alongside the API/type rules in
+`SKILL.md`, `types.md`, and `errors.md`):
 
-- Prefer direct indexed iteration (`for index, item in array`) over
-  `for index in 0..<array.length()` followed by `array[index]`.
-- When parsing byte/char sequences, prefer array/`BytesView` patterns with rest
-  segments — `[Esc, b'[', ..body, final]`, `[..b"\x1b]", ..rest]` — over
-  index-arithmetic `if`/`else` chains, `match len` ladders, or manual guard
-  sequences.
-- Do not keep helpers that only return a constant, wrap a single obvious
-  expression, or rename a trivial mutation. Inline them unless the helper
-  enforces an invariant or names a real domain action.
-- Prefer labelled/optional arguments (`arg~ : T`, `arg? : T`) over positional
-  argument lists and over `.with_*` builder chains — `T(bg~, label?)`, not
-  `T().with_bg(bg).with_label(l)`; reserve positional parameters for `self` or
-  a single obvious primary input.
-- Prefer `ArrayView`/`BytesView`/`StringView` parameters over defensive
-  `copy()`/`to_owned()` — document aliasing in the docstring instead of cloning,
-  especially on hot paths.
-- Build strings with interpolation or a `StringBuilder`, not `+` concatenation
-  chains or several parallel `mut String` accumulators.
-- Do **not** return tuples from functions — tuples hurt readability and force
-  positional destructuring; return a named `struct` or `enum` instead, reserving
-  tuples strictly for well-known pairs like coordinates `(x, y)`. Likewise, do
-  not introduce tuple destructuring merely to save a few lines; prefer named
-  locals or direct branches when values have separate meanings.
-- Model absence in the type: a function that can come up empty returns `T?`
-  (or raises), a field that starts unset is `T?` — never an in-band sentinel
-  (`""`, `-1`, empty array) re-detected downstream with `== ""` /
-  `.is_empty()` checks. Flatten an `Option` with `unwrap_or` only at the
-  final display/serialization step. When editing near existing sentinel-style
-  code, do not imitate it — new code models absence in the type (see
-  "Modeling absence" in `references/types.md`).
-- When application code needs to catch and render an expected domain or CLI
-  error, define and raise a specific `suberror` instead of using `fail` and
-  parsing its `Failure` text. Reserve `fail` for assertions, impossible states,
-  quick tests, or errors that are intentionally not part of a typed handling
-  path.
-- Name package members without the package name: `@terminal.open`, not
-  `@terminal.terminal_open`. Name a package after what it owns, not after an
-  action or a file it happened to hold.
-- A comment earns its place only for a constraint the code cannot show. Do not
-  restate in a doc comment the rationale that already lives in the PR or the
-  design doc, and do not add a test whose only job is to prove a refactor to
-  the reviewer.
-- When two checks inspect the same pair of values, match the tuple once
-  (`match (value, state) { (Some(v), None) => ... }`) instead of repeating
-  `if a is None` / `if b is Some(_)` in sequence.
-- In state-machine or index-arithmetic logic, add a short local comment for
-  non-obvious boundary handling. Use compact ASCII diagrams when positions or
-  offsets are hard to see from code.
-- Centralize a repeated policy (normalization, filtering, width/limit
-  computation, splitting rules) in the narrowest package that owns it; do not
-  duplicate that logic in downstream consumer packages.
-- Prefer black-box tests for behavior reachable through public package APIs.
-  Keep white-box tests only for private state, cached layout metadata, or
-  invariants that cannot be observed through the public API without widening it.
+- Iterate with `for index, item in array` when you need both index and element.
+- Parse byte/char sequences with array/`BytesView`/`StringView` rest patterns
+  (`[Esc, b'[', ..body, final]`, `[..b"\x1b]", ..rest]`).
+- Keep helpers only when they enforce an invariant or name a real domain action;
+  inline single-expression wrappers and trivial constant/mutation helpers.
+- Prefer constructors with labelled/optional arguments (`T(bg~, label?)`) over
+  chained `.with_*` setters (`references/language.md`).
+- Accept `ArrayView`/`BytesView`/`StringView` parameters and document aliasing
+  instead of defensive cloning on hot paths.
+- Build strings with interpolation or a `StringBuilder`.
+- Match paired values once (`match (value, state) { (Some(v), None) => ... }`)
+  instead of repeating independent checks on the same pair; keep named locals or
+  direct branches when values have unrelated meanings (`references/types.md`).
+- Name packages after what they own and keep member names concise for qualified
+  calls (e.g. `@terminal.open`).
+- Write comments only for invariants and constraints the code cannot show (add
+  short boundary notes or compact ASCII diagrams for tricky state-machine/index
+  logic); write tests for user-visible behavior and edge cases.
+- Centralize repeated policies (normalization, filtering, width/limit
+  computation, splitting rules) in the narrowest owning package.
+- Default to black-box tests through public APIs; reserve white-box tests for
+  private state or internal invariants.
 
 ## When to stop
 

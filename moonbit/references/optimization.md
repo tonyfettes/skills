@@ -14,9 +14,10 @@ functional-update shape — `struct Decoder(Int)` with
 
 ## Golden rule: read the generated C, then the assembly
 
-Do not guess what the compiler does. Source-level intuitions ("this is a
-branch", "this allocates", "this is branchless") are frequently wrong after
-two lowering stages (moonc → C → clang/gcc). The workflow:
+Verify what the compiler actually emits rather than guessing. Source-level
+intuitions ("this is a branch", "this allocates", "this is branchless") are
+frequently wrong after two lowering stages (moonc → C → clang/gcc). The
+workflow:
 
 1. Build a TU that contains the function. A library package only emits
    `.core` IR; readable C is generated when linking an executable or a
@@ -54,13 +55,13 @@ two lowering stages (moonc → C → clang/gcc). The workflow:
 
 ## Measure first; the bottleneck is usually not what you're staring at
 
-Never assert that a change is faster or slower without a benchmark or profile
-run — propose the measurement first, then conclude (this applies to review
-comments and design discussions, not just committed optimizations).
+Always back performance claims with a benchmark or profile run — propose the
+measurement first, then conclude (in review comments and design discussions as
+well as committed optimizations).
 
 ### Benchmarking with `@bench.T`
 
-A test block whose argument is `@bench.T` (alias of `@bench.Bench`) is a benchmark: `moon bench` runs it and reports timing statistics; `moon test` skips it (verified on moon 0.1.20261016). The package must import `moonbitlang/core/bench`.
+A test block whose argument is `@bench.T` (alias of `@bench.Bench`) is a benchmark: `moon bench` runs it and reports timing statistics; `moon test` skips it. The package must import `moonbitlang/core/bench`.
 
 ```mbt nocheck
 fn fib(n : Int) -> Int {
@@ -151,9 +152,8 @@ inline into the caller, so a `callee <- moonbit_decref_inlined` line means
 the cost lives in `callee`'s body, often from a *different* source function
 that clang inlined into it).
 
-If a profile frame shows a raw mangled C symbol (`_M0...`), decode it with
-`moon tool demangle _M0MP26tester4demo5Point4norm` →
-`@tester/demo.Point::norm` (see the "Golden rule" above).
+Decode any raw mangled `_M0...` profile frame with `moon tool demangle` (see
+step 2 of the "Golden rule" above).
 
 ### Before/after methodology
 
@@ -171,14 +171,12 @@ ARC (incref/decref) was the single biggest cost in a terminal print path
 both fixable from source with no API change:
 
 **(a) A heap value held live across a call between an indexed load and its
-store.** This pattern:
-```moonbit
-self.cells[r][c] = make(..., self.table.intern(x), ...)  // intern between load & store
-```
-forces the compiler to `incref` the row array (and conservatively the table)
-to keep them alive across `intern`, then `decref` after — per element. Fix by
-computing everything into locals first so the store has **no intervening
-call**:
+store.** Passing a call like `self.table.intern(x)` directly inside an indexed
+assignment `self.cells[r][c] = make(..., self.table.intern(x), ...)` forces the
+compiler to `incref` the row array (and conservatively the table) across
+`intern`, then `decref` after — per element. Compute inputs into locals first so
+the store has **no intervening call**:
+
 ```moonbit
 let id = self.table.intern(x)
 let v = make(..., id, ...)
@@ -199,26 +197,21 @@ gone for the common path.
 
 ## Pitfall 2 — `!=` / `==` on a derived-`Eq` enum becomes a polymorphic call
 
-For a simple (payload-free) enum with `#derive(Eq)`, this on a hot path:
-```moonbit
-if x.kind() != SomeVariant { ... }
-```
-does **not** compile to an integer tag compare. `!=` resolves to the generic
-`Eq::not_equal` **default-impl**, emitted as an out-of-line, polymorphic call
-(`_M0IP..._24default__implPB2Eq10not__equal...`); `==` resolves to the derived
-`Eq::equal`, still an out-of-line call. Both run per element.
+On a payload-free enum with `#derive(Eq)`, `!=` resolves to the generic
+`Eq::not_equal` default impl (an out-of-line polymorphic call) and `==` resolves
+to an out-of-line derived `Eq::equal` call rather than an inline tag compare.
 
-Fix: compare with **pattern matching**, which lowers to a tag test (`switch`):
+On hot paths, compare with **pattern matching**, which lowers to an inline tag
+test (`switch`):
 - guard form: `guard x.kind() is SomeVariant else { return }`
 - negation: `if !(x.kind() is SomeVariant) { ... }`
-- when a following `match` already dispatches on the value, fold the
-  comparison into the arms instead of testing first:
+- when a following `match` already dispatches on the value, fold the comparison
+  into the active arms:
   ```moonbit
-  // was: if a != b { match a { Wide => .., SpacerTail => .., _ => () } }
   match a {
     Wide => if !(b is Wide) { ... }
     SpacerTail => if !(b is SpacerTail) { ... }
-    _ => ()   // arms that were no-ops never needed the != guard
+    _ => ()
   }
   ```
 Verify the `default__impl...Eq...not_equal` / `...Eq...equal` call is gone and
@@ -287,9 +280,8 @@ mechanical wins above.
 `i8x16` / `i16x8` / `i32x4` / `i64x2` / `f32x4` / `f64x2` with
 `*_const` / `*_splat` / `*_extract_lane` / `*_replace_lane`, integer/float
 arithmetic, compares, shifts, extends, and `v128_load*` ops over
-`FixedArray[Byte] + offset`. Import `"moonbitlang/core/v128"` and call free
-functions — `@v128.i8x16_add(a, b)`, `@v128.i64x2_const(lo, hi)`. There is no
-method style (`a.i8x16_add(b)` was briefly added upstream and then removed).
+`FixedArray[Byte] + offset`. Import `"moonbitlang/core/v128"` and call the free
+functions directly — `@v128.i8x16_add(a, b)`, `@v128.i64x2_const(lo, hi)`.
 
 Caveats:
 
@@ -305,19 +297,16 @@ Caveats:
   backend supports the intrinsic. Benchmark before/after as with any other
   hot-path change.
 
-## What is *not* worth doing
+## What to leave to the compiler
 
-- **Manual branchless rewrites of `if cond { x |= bit }`.** clang already
-  lowers these to `csel`/`orr` at `-O2` — verified in arm64 asm. The
-  source-level `if` is just how you express a conditional OR; the machine
-  code is branchless. Hand-rolling it changes nothing but readability.
-- **Chasing predictable branches.** A bounds-check panic or a guard around a
-  cold path (e.g. a rare full rescan) is predicted not-taken and ≈free. Keep
-  the branch that guards a call; don't go branchless to "remove" it.
-- **Eliminating a duplicated bounds check on the same local + unchanged
-  index.** The backend won't coalesce it, but it's one well-predicted
-  compare; removing it needs `unsafe` indexing — rarely worth the safety
-  loss.
+- **Keep readable `if cond { x |= bit }`**: clang already lowers these to
+  `csel`/`orr` at `-O2` (verified in arm64 asm), so branchless bit-twiddling
+  only hurts readability.
+- **Keep predictable guards around cold paths**: a bounds-check panic or guard
+  around a rare full rescan is predicted not-taken and ≈free.
+- **Keep safe bounds-checked indexing**: a repeated bounds check on the same
+  index is one well-predicted compare; keep safe indexing over `unsafe` unless
+  profiling proves otherwise.
 
 ## Checklist
 

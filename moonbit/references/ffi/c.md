@@ -73,8 +73,7 @@ options(
 )
 ```
 
-**Key fields** (all inside `options(...)`; verified on moon 0.1.20261016 —
-`link(native(...))` does not parse):
+**Key fields** (all inside `options(...)`; full backend keys in `project-config.md`):
 
 | Field | Purpose |
 |---|---|
@@ -89,7 +88,7 @@ options(
 
 > **Warning — `cc` / `cc-flags` portability:** Setting `cc` disables TCC for debug builds. Setting `cc-flags` with `-I` / `-L` breaks Windows portability. Only set these for system libraries.
 
-**Including library sources**: all files in `"native-stub"` must be in the same directory as `moon.pkg`. For inclusion strategies (flattening, header-only, system library linking), see `c-sources.md`.
+**Including library sources**: see `c-sources.md` for strategies (flat, header-only, flattening nested trees, system libraries).
 
 ### Phase 2: FFI layer
 
@@ -100,14 +99,10 @@ Write extern declarations and C stubs together. Keep externs private; expose saf
 MoonBit `Bool` uses `int32_t` (4 bytes) in the C ABI, but C99 `bool` / `_Bool` is typically 1 byte. **You cannot directly bind a C function that returns or accepts `bool` using MoonBit `Bool`.** Write a C stub that converts:
 
 ```c
-// WRONG: direct passthrough to C bool function
-//   extern "c" fn is_ready() -> Bool = "IsReady"
-//   ^^^ IsReady() returns bool (_Bool, 1 byte), MoonBit reads int32_t — ABI mismatch
-
-// CORRECT: stub wrapper that casts bool → int
+// Stub wrapper that widens C bool (1 byte) to int32_t (4 bytes)
 MOONBIT_FFI_EXPORT
 int32_t moonbit_is_ready(void) {
-  return (int)IsReady();  // bool → int widens to int32_t
+  return (int)IsReady();
 }
 ```
 
@@ -123,8 +118,6 @@ unsigned int moonbit_load_depth(int w, int h, int use_rb) {
   return rlLoadTextureDepth(w, h, (bool)use_rb);  // int → bool
 }
 ```
-
-**Rule**: never bind directly to a C symbol that uses `bool` in its signature. Always interpose a stub.
 
 #### External object pattern (C handle with cleanup, GC-managed)
 
@@ -194,7 +187,7 @@ Rules:
   unannotated pointer-typed parameter is a compile error (`unannotated_ffi`,
   0055, error by default).
 - Primitives (`Int`, `UInt`, `Bool`, `Double`, etc.) are passed by value — no annotation needed.
-- If unsure whether C stores a reference, do NOT use `#borrow`.
+- When unsure whether C stores a reference, default to `#owned` and pair with `moonbit_decref`.
 - Use `Ref[T]` with `#borrow` for output parameters where C writes a value back.
 
 See `c-ownership.md` for detailed semantics.
@@ -240,9 +233,9 @@ struct Settings(Bytes)  // backed by GC-managed Bytes, no finalizer
 
 #### Nullable external object returns — use `Ref[T]` output pattern
 
-**Never** use `T?` (nullable) as the return type of an `extern "c" fn` that returns a GC-managed external object. MoonBit's C ABI doesn't correctly map C `NULL` → `None` for external objects — you'll always get `None` even when the C side returns a valid pointer.
-
-Use the `Ref[T]` output parameter pattern instead:
+Return nullable GC-managed external objects via a `#borrow` `Ref[T]` output
+parameter + status code (MoonBit's C ABI does not map C `NULL` to `T?`, so an
+extern returning `T?` yields `None`):
 
 ```c
 // C side: writes into *out, returns error code
@@ -333,16 +326,7 @@ For callback patterns (FuncRef, closures, trampolines), see `c-callbacks.md`.
 moon test --target native -v
 ```
 
-Run with AddressSanitizer to catch memory bugs:
-
-```bash
-moon run --target native scripts/run-asan.mbtx -- \
-  --repo-root <project-root> \
-  --pkg moon.pkg \
-  --pkg main/moon.pkg
-```
-
-The `run-asan.mbtx` script lives under the skill's `scripts/` directory. See `c-asan.md` for details.
+Run AddressSanitizer (`scripts/run-asan.mbtx`) to catch memory bugs — see `c-asan.md`.
 
 ## Decision table
 
@@ -361,43 +345,22 @@ The `run-asan.mbtx` script lives under the skill's `scripts/` directory. See `c-
 | C function uses `bool` in signature | Stub wrapper with `int` | Return `(int)c_func()` in C; accept `int`, cast `(bool)` when calling C |
 | Output parameter (`int *result`) | `Ref[T]` with `#borrow` | C writes into Ref; MoonBit reads `.val` |
 
-## Common pitfalls
+## Additional C FFI guidelines
 
-1. **`#borrow` when C stores the pointer.** GC may collect the object while C holds a stale reference. Only borrow for call-scoped access.
+1. **Ownership & lifetime checklist**: use `#borrow` only for call-scoped reads; pair every `#owned` parameter with `moonbit_decref`; release only the inner C resource in finalizers (the GC owns the external object container); use external objects (not `moonbit_make_bytes`) for structs owning inner heap pointers; `moonbit_incref` before invoking MoonBit callbacks (`c-ownership.md`, `c-callbacks.md`); mark every exported C symbol `MOONBIT_FFI_EXPORT`.
 
-2. **Forgetting `moonbit_decref` on `#owned` parameters.** Every `#owned` non-primitive parameter transfers ownership to C (leaving a pointer-typed parameter unannotated is compile error `unannotated_ffi`, 0055). Missing decrefs leak memory.
+2. **Use `moonbitlang/core/encoding/utf8` for String↔Bytes at FFI boundaries** rather than writing custom byte loops or C-side encoding helpers.
 
-3. **Calling `free()` on external object containers.** The GC manages the container. Finalizers must only release the inner C resource.
+3. **Design typed wrapper APIs**: return domain structs/enums from public wrappers, and keep private raw externs named after the C symbol (without `ffi_`/`_ffi` affixes). For raw `#external` C pointer types, expose `is_null()` directly (an intentional FFI exception to the `Option`-for-absence rule in `types.md`; GC-managed external objects still return `T?` via the `Ref[T]` pattern above).
 
-4. **Using `moonbit_make_bytes` for structs with inner pointers.** Bytes have no finalizer, so inner heap allocations leak. Use external objects instead.
+4. **Prefer `link.native` over runtime `dlopen`/`dlsym`**: reserve `dlopen`/`dlsym` for genuinely optional dependencies (discuss with the user before replacing `link.native` to work around a dev-loop/TCC issue; release-mode tests often suffice).
 
-5. **Missing `moonbit_incref` before callback invocation.** When C calls back into MoonBit, the GC may run. Incref MoonBit-managed objects before the call; decref after.
+5. **Disabling bundled mimalloc (Linux allocator conflicts)**: native executables link mimalloc via `$MOON_HOME/lib/libmoonbitrun.o`, which can conflict with `dlopen`'d libraries (e.g. CEF). Select the system allocator per build:
 
-6. **Forgetting `MOONBIT_FFI_EXPORT`.** Without it, the function is invisible to the MoonBit linker.
+   ```sh
+   MOONBIT_ALLOCATOR=system moon build --target native   # or test/run; values: mimalloc | system
+   ```
 
-7. **Binding directly to C functions that use `bool`.** MoonBit `Bool` is `int32_t` (4 bytes), but C99 `bool` / `_Bool` is 1 byte. Directly binding `extern "c" fn foo() -> Bool = "c_foo"` where `c_foo` returns `bool` causes an ABI mismatch — MoonBit reads 4 bytes from the return register but only 1 byte was set, leaving garbage in the upper bytes. **Always write a C stub** that returns `int` (cast via `(int)`) for Bool return values, and accepts `int` for Bool parameters. This applies to both return types and parameters.
+   This compiles the runtime with `-DMOONBIT_ALLOCATOR=MOONBIT_ALLOCATOR_SYSTEM` and omits `libmoonbitrun.o` (`MOON_CC` has the same effect; MSVC and TCC never use mimalloc). Set it in every build (including CI) and verify `nm <exe> | grep -c mi_malloc` is `0`.
 
-8. **`extern "c" fn ... -> T?` for external objects.** The Option encoding doesn't match the raw pointer return. `None` is always returned. Use `Ref[T]` output pattern + error code instead.
-
-9. **Hand-rolling String↔Bytes/C-string conversion.** Do not write manual byte loops (`c.to_int() & 0xff`, custom `cstr` helpers) or C-side conversion helpers — always use `moonbitlang/core/encoding/utf8` for String↔Bytes at FFI boundaries.
-
-10. **Stringly-typed wrapper APIs.** Safe wrappers should return domain types (enums/structs), not `String` or tuples. For raw `#external` C pointer types, expose `is_null()` on the pointer type itself rather than wrapping every return in `Option` (an intentional FFI exception to the general `Option`-for-absence rule in `types.md`; GC-managed external objects still return `T?` via the `Ref[T]` pattern above). Don't prefix or suffix extern binding names with `ffi_` / `_ffi` — name raw externs after the C symbol and keep them private.
-
-11. **Reaching for runtime `dlopen`/`dlsym` to dodge link problems.** Loading symbols at runtime instead of `link.native` config is situational — legitimate for genuinely optional dependencies, wrong as a workaround for a toolchain limitation (e.g. tcc lacking `-framework` support in debug `moon test`). Before converting an existing link-config approach to `dlopen`, discuss with the user; prefer fixing or scoping the dev loop (e.g. release-mode tests) instead.
-
-12. **Disabling the bundled mimalloc (Linux allocator conflicts).** The toolchain (moonc ≥ v0.10.5) links mimalloc into every native executable via `$MOON_HOME/lib/libmoonbitrun.o`, which can crash libraries a MoonBit executable dlopens (observed with CEF: SIGSEGV inside glibc `malloc_usable_size`). Select the system allocator per build with an environment variable:
-
-    ```sh
-    MOONBIT_ALLOCATOR=system moon build --target native   # or test/run; values: mimalloc | system
-    ```
-
-    moon then compiles the runtime with `-DMOONBIT_ALLOCATOR=MOONBIT_ALLOCATOR_SYSTEM` and stops linking `libmoonbitrun.o`; setting `MOON_CC` has the same effect. Set it in every build (CI too) and verify with `nm <exe> | grep -c mi_malloc` → 0. Do **not** replace `libmoonbitrun.o` with an empty object any more: on moon 0.1.20261016 the runtime calls `mi_malloc`/`mi_free` directly, so the link fails with undefined `_mi_malloc`/`_mi_free`. MSVC (`cl.exe`) and tcc builds never use mimalloc.
-
-## See also
-
-- `c-ownership.md` — ownership semantics, `#owned`/`#borrow` rules, `moonbit_incref`/`decref` operations
-- `c-callbacks.md` — FuncRef, closures, trampolines
-- `c-sources.md` — C library source inclusion strategies
-- `c-asan.md` — AddressSanitizer validation workflow
-
-JS / Wasm / Wasm-GC FFI (`extern "js"`, host imports, `#module`) is not covered here — see `js-wasm.md`.
+For JS / Wasm / Wasm-GC FFI (`extern "js"`, host imports, `#module`), see `js-wasm.md`.

@@ -37,9 +37,8 @@ moon run --target native scripts/run-asan.mbtx -- \
   --pkg main/moon.pkg
 ```
 
-`--pkg` accepts a `moon.pkg` path or a package directory. Legacy
-`moon.pkg.json` is not supported (current moon rejects it) — run `moon fmt` to
-migrate first.
+`--pkg` accepts a `moon.pkg` path or a package directory (run `moon fmt` first
+if the project still has legacy JSON manifests).
 
 Note for multiple packages, you need to include all packages with `native-stub`
 and all entry packages. A package is an entry package if:
@@ -60,13 +59,9 @@ MoonBit bundles mimalloc as its allocator via `libmoonbitrun.o`. mimalloc
 intercepts `malloc`/`free`, preventing ASan from tracking allocations, so the
 script disables it for the run (`--no-disable-mimalloc` skips this step).
 
-Manually, set `MOONBIT_ALLOCATOR=system` for the `moon test` run (moon
-0.1.20261016: compiles the runtime against libc `malloc` and stops linking
-`libmoonbitrun.o`); a `MOON_CC` override — which the script sets on macOS —
-disables mimalloc the same way. Replacing `libmoonbitrun.o` with an empty
-object no longer works on its own: the runtime now references
-`mi_malloc`/`mi_free` directly, so a default (mimalloc) build fails to link.
-Same switch for dlopen allocator conflicts — see pitfall 12 in `c.md`.
+Manually, set `MOONBIT_ALLOCATOR=system` for the `moon test` run (compiles the
+runtime against libc `malloc` and omits `libmoonbitrun.o`; `MOON_CC` has the
+same effect — see `c.md` for details).
 
 ### 2. Package config patching
 
@@ -155,8 +150,8 @@ Each `leak:<pattern>` is matched against stack traces. If any frame matches,
 the leak is suppressed. The script passes the absolute path to
 `LSAN_OPTIONS` automatically.
 
-Only suppress leaks from system/third-party code you do not control. Never
-suppress leaks in your own C stub functions.
+Restrict `.lsan-suppressions` to system/third-party libraries you do not
+control; fix leaks reported in your own C stub functions.
 
 ---
 

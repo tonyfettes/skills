@@ -94,7 +94,7 @@ test "overloading and direct trait calls" {
 When you write `x.m(...)`:
 
 1. A **regular method** (`fn T::m`) always wins over a trait `impl` with the same name.
-2. A trait `impl` (or `#derive`) is **not** implicitly dot-callable (calling `x.m()` without an explicit `extend` is E4015) — use `Trait::m(x)`, operators, or a generic bound instead. Only add `pub extend T with Trait::{m}` when a dot-method is deliberately part of the API or a compatibility shim (almost never needed for derived traits — see `derive.md`).
+2. Trait `impl`s and derives dispatch via `Trait::m(x)`, operators, or generic bounds rather than implicit dot-methods (calling an unextended method with dot syntax is E4015; see `derive.md` for `extend`).
 3. If multiple traits provide same-named dot-callable methods, it's an **ambiguity error** — qualify with `Trait::m(x)`.
 4. On a **type parameter**, dot calls are only for a single, directly written bound: with several bounds, or a method from a super-trait, write `Trait::m(x)` (warning 0083).
 
@@ -188,10 +188,8 @@ priv struct Payload {}
 
 ///|
 impl Measurable for Payload with fn size(_) {
-  4                                           // satisfies the requirement
+  4                                           // satisfies the requirement (empty impl is error 4206)
 }
-// impl Measurable for Payload               // ✗ ERROR [4206]: requires explicit
-//                                           //   implementation for at least one method
 ```
 
 `#must_implement_one(f, g)` restricts the requirement to the listed methods: implementing only some *other* method still errors with *"requires explicit implementation for at least one of f, g"*.
@@ -232,8 +230,7 @@ pub impl Sealed for Int with fn key(self) { self } // pub impl — visible to co
 pub fn[T : Sealed] use_sealed(x : T) -> Int { x.key() }
 
 // pkg consumer:
-// @base.use_sealed(42)                       // ✓ OK — pub impl for Int is visible
-// impl @base.Sealed for MyType with fn key(_) { 0 }  // ✗ ERROR [4145]: sealed
+// @base.use_sealed(42)                       // ✓ OK — pub impl for Int is visible (external impls fail with 4145)
 ```
 
 ### Trait objects (`&Trait`)
@@ -283,11 +280,11 @@ test "trait objects" {
 - takes `Self` as the **first** parameter, and
 - mentions `Self` **exactly once** (i.e. only that first parameter — no `Self` returns, no second `Self` argument).
 
-So traits with constructors (`empty() -> Self`) or binary methods (`op_equal(Self, Self) -> Bool`) are not object-safe — use generics with trait bounds (`fn[T : Trait]`) for those instead. Generic bounds are static dispatch (no boxing); reach for `&Trait` only when you genuinely need heterogeneous collections or runtime substitution.
+So traits with constructors (`empty() -> Self`) or binary methods (`equal(Self, Self) -> Bool`) are not object-safe — use generics with trait bounds (`fn[T : Trait]`) for those instead. Generic bounds are static dispatch (no boxing); reach for `&Trait` only when you genuinely need heterogeneous collections or runtime substitution.
 
 ### Cross-package methods vs local methods on foreign types
 
-You **cannot** add a `pub` method to a type from another package (`pub fn @gio.InputStream::on_line(...)` is a compile error). For cross-package APIs, choose one of:
+Public methods can only be declared in the package that owns the type. For cross-package APIs on a foreign type, choose one of:
 
 - **Free function**: `pub fn on_line(stream : @gio.InputStream, ...)` — called as `@mypkg.on_line(stream, ...)`
 - **Trait impl**: define a trait in your package and `impl Trait for @gio.InputStream`

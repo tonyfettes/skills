@@ -4,14 +4,12 @@ Declaring and raising `suberror`s, `raise`/`catch`/`noraise`, error polymorphism
 
 ## Error handling (checked errors)
 
-MoonBit uses checked error-throwing, not unchecked exceptions. All errors are subtypes of `Error`; declare custom types with `suberror`. Checked errors are tracked in function signatures, not marked at every call site — a function that may raise declares `raise` or `raise SomeError`. Errors propagate by default — **do NOT add `try`** for functions that raise (unlike Swift). Use:
+MoonBit uses checked errors tracked in function signatures (`raise` or `raise SomeError`); all errors are subtypes of `Error` and custom errors use `suberror`. Calls inside a raising function propagate errors directly without a `try` keyword:
 - Plain call inside a `raise` function — propagates automatically.
 - `expr catch { ... }` or `try { } catch { } [noraise { }]` — handle explicitly.
 - `try! expr` — abort if it raises.
 
-`try?` (convert to `Result[_, _]`) is **removed** — a parse error (3002) with no hint. Write `try Some(f()) catch { _ => None }` when the error value is not needed, `try Ok(f()) catch { e => Err(e) }` to keep it, or `try ... catch ... noraise { ... }` to branch on both outcomes in one expression.
-
-Never collapse an error into a sentinel value: `catch { _ => "" }` (or `-1`, or an empty array) is as bad as `catch { _ => () }` — it both swallows the failure and injects a fake domain value that downstream code must re-detect with `== ""` checks. Handle the error, propagate it, or — when "no value" is a legitimate outcome — return `T?` so absence is in the type (see "Modeling absence" in `references/types.md`).
+To capture a raising call as a value (`try?` is removed), write `try Some(f()) catch { _ => None }` when the error value is unneeded, `try Ok(f()) catch { e => Err(e) }` to keep it, or `try ... catch ... noraise { ... }` to branch on both outcomes. Handle or propagate errors explicitly — when "no value" is a legitimate outcome, return `T?` (see "Modeling absence" in `references/types.md`).
 
 ```mbt check
 ///|
@@ -34,7 +32,7 @@ fn parse_int(s : String, position~ : Position) -> Int raise ParseError {
 }
 
 ///|
-/// Just `raise` (no type) — don't track specific error type
+/// Unqualified `raise` — erases specific error type to `Error`
 fn div(x : Int, y : Int) -> Int raise {
   if y is 0 { fail("Division by zero") }
   x / y
@@ -80,7 +78,7 @@ test "convert to a value" {
 }
 ```
 
-A test that expects a *specific* failure uses `@test.expect_error` (from `moonbitlang/core/test`; async: `@test.expect_error_async`) to get the concrete error `E` and assert the variant directly. That pins which error fired; wrapping the call as `Ok(f()) catch { e => Err(e) }` and asserting `is Err(_)` pins nothing:
+A test that expects a *specific* failure uses `@test.expect_error` (from `moonbitlang/core/test`; async: `@test.expect_error_async`) to obtain the concrete error `E` and assert the variant directly (see `testing.md`):
 
 ```mbt nocheck
 assert_true(
@@ -93,9 +91,11 @@ All `async` functions can raise errors without explicitly stating `raise`.
 
 ### Variant suberrors carry their display text in `Show`
 
-Model the distinct refusals as payload-free variants and put the user-facing
-text in one `impl Show`; callers match the variant and render `"\{error}"`.
-A string-carrying `E(String)` forces every caller to parse prose.
+Give package-owned `suberror` types one variant per distinct failure cause
+(`EmptyTitle`, `Oversized`, `CacheRootMismatch`, `IndexFailed(String)`) and put
+user-facing text in a single `impl Show`; callers and tests match the variant
+directly and render `"\{error}"` (internal invariants do not need their own
+variant).
 
 ```mbt nocheck
 ///|
@@ -115,10 +115,9 @@ pub impl Show for ShareError with fn output(self, logger) {
 }
 ```
 
-No `pub extend` line is needed — `"\{error}"`, `inspect(error)`, and
-`Show::to_string(error)` all dispatch through `Show` directly. Same for derived
-traits on suberrors (`#derive(Debug, Eq)`): do not add `pub extend` unless a
-dot-method is explicitly part of the API (see `derive.md`).
+`"\{error}"`, `inspect(error)`, and `Show::to_string(error)` dispatch directly
+through `Show` (and derived traits dispatch directly through their traits — see
+`derive.md`).
 
 Binding several variants in a `catch` gives an `Error`, and interpolation
 still reaches the suberror's `Show`:
@@ -217,36 +216,16 @@ try body.json() catch {
 }
 ```
 
-## Let errors propagate — don't catch to re-wrap
+## Let errors propagate directly
 
-A `catch` arm that only converts one error into another is usually noise:
+Let raising calls propagate their original error straight through:
 
 ```mbt nocheck
-// BAD — a new variant nobody matches, plus a prefix the inner error already has
-let toolchain = @moonbit.resolve_toolchain() catch {
-  @moonbit.ToolchainUnavailable(_) as e => raise ToolchainUnavailable("\{e}")
-  e => raise ToolchainUnavailable("could not resolve a MoonBit toolchain: \{e}")
-}
-
-// GOOD — the function is already `raise`; the original error reaches the caller
 let toolchain = @moonbit.resolve_toolchain()
 ```
 
-Before adding a wrapping arm, check who consumes the result: if every caller
-only renders the `Show` text (a log line, a JSON-RPC `message`), wrapping buys
-nothing and often stacks prefixes ("failed to index workspace: failed to read
-Git ignore rules: ..."). Wrap only when a caller branches on the new variant,
-and then delete the variant again once nothing matches it.
-
-The same test applies to the error type itself. A package-owned
-`suberror SearchError { SearchError(String) }` is a string bag: tests can only
-assert "something failed", and internal actors pass pre-formatted strings
-around. Give it one variant per cause the package can name
-(`EmptyCacheKey`, `CacheRootMismatch`, `IndexFailed(String)`), keep `Show`
-producing the user-facing text, and let tests match the variant. A cause that
-is an internal invariant rather than a user error does not need its own
-variant.
-
-Catch-all arms in tests hide the same problem: an expected-failure test ending
-in `_ => ()` passes on any failure. Match the specific variant, or let the test
-raise.
+When callers only render the error's `Show` text (a log line, a JSON-RPC
+`message`), propagating the original error keeps messages clean instead of
+stacking redundant prefixes. Wrap into a new variant only when a caller
+specifically matches on that variant, and remove the variant again if nothing
+matches it.
