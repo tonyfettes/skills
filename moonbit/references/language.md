@@ -257,10 +257,15 @@ test {
   inspect(g(1, required=2), content="1,2,None,42")
   inspect(g(1, required=2, optional=3), content="1,2,Some(3),42")
   inspect(g(1, required=4, optional_with_default=100), content="1,4,None,100")
+  // Forward an existing Option to an optional param with `label?=expr` (or `label?` when names match):
+  let maybe : Int? = Some(7)
+  let optional : Int? = None
+  inspect(g(1, required=2, optional?=maybe), content="1,2,Some(7),42")
+  inspect(g(1, required=2, optional?), content="1,2,None,42")
 }
 ```
 
-**Misuse**: `arg : Type?` is NOT an optional parameter. Callers still must pass `None` / `Some(...)`:
+**Misuse**: `arg : Type?` or `arg~ : Type?` is NOT an optional parameter — callers are forced to write `None` / `Some(...)` at every call site. Declare `arg? : Type` instead, and forward an `Option` with `arg?=opt` when a caller already holds one:
 
 ```mbt check
 ///|

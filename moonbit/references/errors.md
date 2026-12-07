@@ -15,11 +15,6 @@ Never collapse an error into a sentinel value: `catch { _ => "" }` (or `-1`, or 
 
 ```mbt check
 ///|
-priv suberror ValueError {
-  ValueError(String)
-}
-
-///|
 priv struct Position(Int, Int)
 
 ///|
@@ -47,13 +42,8 @@ fn div(x : Int, y : Int) -> Int raise {
 
 ///|
 test "inspect raise function" {
-  // Expected-failure shape: handle in `catch`, fail explicitly in `noraise`.
-  try div(1, 0) catch {
-    Failure(msg) => assert_true(msg.contains("Division by zero"))
-    _ => fail("unexpected error")           // catch must be exhaustive over Error
-  } noraise {
-    _ => fail("expected to fail")
-  }
+  let err = @test.expect_error(() => div(1, 0))
+  assert_true(err is Failure(msg) && msg.contains("Division by zero"))
 }
 
 ///|
@@ -89,11 +79,16 @@ test "convert to a value" {
 }
 ```
 
-A test that expects a *specific* failure matches the variant in `catch` and
-fails in `noraise`. That pins which error fired; wrapping the call as
-`Ok(f()) catch { e => Err(e) }` and asserting `is Err(_)` pins nothing:
+A test that expects a *specific* failure uses `@test.expect_error` (from `moonbitlang/core/test`; async: `@test.expect_error_async`) to get the concrete error `E` and assert the variant directly, or matches the variant in `catch` and fails in `noraise`. Both pin which error fired; wrapping the call as `Ok(f()) catch { e => Err(e) }` and asserting `is Err(_)` pins nothing:
 
 ```mbt nocheck
+// Preferred (import "moonbitlang/core/test" for "test" / "wbtest"):
+assert_true(
+  @test.expect_error(() => Snapshot(title="  ", html="<html/>", json="{}"))
+  is EmptyTitle,
+)
+
+// Without @test:
 try Snapshot(title="  ", html="<html/>", json="{}") catch {
   EmptyTitle => ()
   error => raise error

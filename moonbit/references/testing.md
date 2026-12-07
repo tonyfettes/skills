@@ -237,7 +237,7 @@ produces near-misses on purpose. Restore the code afterwards.
 ## Error handling in tests
 
 - **Expected success**: call the raising function directly — if it unexpectedly raises, the test fails with the actual error.
-- **Expected failure**: `try f() catch { err => inspect(err) } noraise { _ => fail("expected to fail") }`.
+- **Expected failure**: prefer `@test.expect_error(() => f())` (async: `@test.expect_error_async`) from `moonbitlang/core/test` — it fails the test if `f` does not raise and returns the concrete error `E` for direct assertions (`assert_true(@test.expect_error(() => f()) is EmptyTitle)` or `debug_inspect(..., content=...)`). Use `@test.assert_raise` / `@test.assert_raise_async` when only asserting that a call raises, or `try f() catch { err => ... } noraise { _ => fail("expected to fail") }` when `@test` is not imported.
 
 **Never use `abort(...)` in a test** — not even for a "this can't happen" branch
 (e.g. an unreachable arm added only to make a `catch` exhaustive). `abort` panics
