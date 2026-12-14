@@ -18,6 +18,30 @@ test "array literals" {
 }
 ```
 
+### Choose capacity and element layout separately
+
+- For a table with a known length, use `FixedArray::makei(n, i => ...)` or
+  fill a `FixedArray` by index. Keep `Array(capacity=estimate)` for a growing
+  result whose final length depends on the input.
+- For a reusable heap or work queue with a proven bound, try a `FixedArray`
+  plus a local logical length. Reset the length for each run and read only
+  initialized slots. If elements hold references, unused slots can keep
+  objects alive. Clear them when retention matters.
+- Switching containers alone can leave a box per tuple or record. See
+  `valtype.md` for checking the element layout on native.
+
+**Include stale entries in the bound.** Consider a heap of adjacent pairs
+among `n >= 1` items. It starts with at most `n - 1` entries. Each merge
+removes one item, pops a pair and pushes at most two new pairs. A stale pop
+pushes nothing. That gives at most `n - 1` net additions and a safe capacity
+of `2 * (n - 1)`. Capacity `n` can overflow while stale pairs are queued.
+
+For common sizes, reuse a bounded scratch buffer owned by the caller. Give
+overlapping calls separate buffers. For rare large inputs, consider temporary
+storage sized to the initial demand and grow only when needed. Test the
+capacity boundary, a case that forces growth, and a small call immediately
+after a large one. Compare allocated bytes as well as call counts.
+
 ### `FixedArray::make` shares ONE initial value
 
 `FixedArray::make(n, v)` puts the *same* `v` in every cell. For a reference

@@ -12,14 +12,41 @@ are the ground truth.
 
 ## What it does
 
-- A `#valtype` struct/enum is **stack-allocated / stored inline** on the native
-  target instead of being a heap object behind a pointer. No per-value `malloc`,
-  no refcount drop.
-- `Array[T]` of a `#valtype T` is a **flat scalar array** (one contiguous
-  buffer, no per-element box or pointer).
-- It is a **native-backend** concern; on JS/wasm it is a no-op layout hint.
+- On native, a `#valtype` struct or enum can be stored inline in a local,
+  another struct, `Array[T]` or `FixedArray[T]`. The enclosing buffer still
+  needs storage. Reference fields such as `String` and `Bytes` still point to
+  their payloads and can incur reference counting.
+- Verify layout and timing separately for each backend you ship.
 - `#valtype` does **not** appear in `.mbti` — it is an internal representation
   detail, so adding/removing it never changes the public API.
+
+## Flatten small records in arrays
+
+When a builder pushes `(byte, next)` into `Array[(Byte, Int32)]`, inspect the
+loop for a tuple allocation per push. Preallocating capacity or changing to
+`FixedArray[(Byte, Int32)]` can leave that allocation intact. Try a named
+value type while keeping the growing array if the final size is unknown.
+
+```mbt check
+///|
+#valtype
+priv struct Edge {
+  byte : Byte
+  next : Int32
+}
+
+///|
+test "value elements in a growing array" {
+  let edges : Array[Edge] = []
+  edges.push({ byte: b'a', next: 1 })
+  assert_eq(edges[0].byte, b'a')
+  assert_eq(edges[0].next, 1)
+}
+```
+
+Compare the same workload with only the element type changed. In generated
+C, look for a buffer of structs (`T *`) where you previously saw an array of
+pointers (`T **`), and check that the per-element allocation disappeared.
 
 ## Gotcha: `Byte`/small fields are NOT sub-word packed
 
@@ -111,5 +138,7 @@ Read the generated C (`optimization.md` → "Golden rule"):
 
 - Transparent newtype: constructor returns the bare scalar (`uint32_t`).
 - `#valtype` enum: inline `{ tag, size, union payload }` struct rather than a pointer.
-- Flat array: allocation calls `moonbit_make_scalar_valtype_array_raw(n, sizeof(T))`.
+- Look for `moonbit_make_scalar_valtype_array` or its `_raw` variant for
+  scalar fields. A record containing references can use
+  `moonbit_make_ref_valtype_array` and still be stored inline.
 - Unboxed field/payload: stored inline as `T` rather than a `T*` pointer.

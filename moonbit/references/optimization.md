@@ -1,16 +1,12 @@
 # Optimizing MoonBit hot paths (native backend)
 
-Measuring performance (`@bench.T` benchmarks, the native profiler) and what to
-fix once you've measured: refcount traffic, hidden polymorphic dispatch, and
-cross-package inlining on the native backend. For data-layout work
-(`#valtype`, unboxing, flat arrays) read `valtype.md` first.
+Use `@bench.T`, the native profiler and generated code to distinguish allocation,
+reference counting, indirect calls and algorithmic work. For array capacity and
+scratch buffers see `collections.md`. For element layout see `valtype.md`.
 
-One design rule that precedes any measurement: **a `mut` field forces heap
-allocation of an otherwise value-shaped struct**. For hot small-state types
-(decoders, cursors, counters), prefer an immutable value newtype with a
-functional-update shape — `struct Decoder(Int)` with
-`Decoder::push(self, byte : Byte) -> (Decoder, DecodeStep)` — over
-`struct Decoder { mut state : Int }`.
+A `mut` field prevents `#valtype`. For a small counter or cursor, try keeping the
+changing scalar in a local and returning the updated value. A tuple returned
+on every step can introduce a box of its own, so check the caller too.
 
 ## Golden rule: read the generated C, then the assembly
 
@@ -31,9 +27,9 @@ workflow:
    the *same* inlining decisions the profiled binary used (whitebox and
    bench builds inline differently).
 2. Find the function. Symbols are mangled
-   `_M0MP<len><module><len><pkg><len><Type><len><method>`; the **definition**
-   is the `^int32_t _M0MP...name(` line (earlier matches are forward
-   declarations / call sites). Take the last match. To go the other way —
+   `_M0MP<len><module><len><pkg><len><Type><len><method>`. Look for the
+   definition with a body. It can be `static`, and generic functions can
+   have several specializations. To go the other way —
    from a C symbol (in generated C, `nm`, or a profiler stack) back to the
    MoonBit name — use `moon tool demangle`:
    ```sh
@@ -46,12 +42,15 @@ workflow:
    appears in the C source; strip the extra leading `_` that macOS `nm`
    prepends (`__M0...` → `_M0...`), otherwise the name passes through
    undemangled. Unrecognized input is echoed back unchanged.
-3. For the machine-code truth, compile that one C TU to assembly:
+3. Inspect the actual release executable with its original compiler and link
+   flags. For example, set `exe` to the executable path and use the command
+   for your platform.
    ```sh
-   clang -O2 -I"$(dirname "$(find ~/Library/MoonBit ~/.moon -name moonbit.h | head -1)")" \
-     -S -o /tmp/f.s <that>.c
+   otool -tvV "$exe"  # macOS
+   objdump -d "$exe"  # Linux
    ```
-   Then read the `_<symbol>:` block.
+   If a helper has been inlined, inspect its caller. Follow the branches
+   taken by the measured input. A slow path can allocate in the same function.
 
 ## Measure first; the bottleneck is usually not what you're staring at
 
@@ -157,12 +156,18 @@ step 2 of the "Golden rule" above).
 
 ### Before/after methodology
 
-Profiling is noisy at a few hundred 1 ms samples. For an honest before/after,
-`git stash` the change, rebuild, run the bench **3–4×**, then pop and run
-3–4× again, comparing means. A single baseline run will mislead you.
+Build the baseline and candidate separately with the same flags and entry
+point. Check outputs first, then alternate the binaries over several runs.
+Include representative traffic and inputs that exercise the suspected slow
+path. For a scanner, hold byte length fixed and compare many short spans with
+one long run. Record how often the optimized path was taken.
 
-Once you know the hot function, verify what the compiler actually did by
-reading the generated C and assembly — the "Golden rule" above.
+For an allocation claim, define the measured interval. Separate initialization,
+input conversion, output storage and scratch space. Count allocation requests
+and requested bytes for both new inputs and warm cache hits. If instrumenting
+native allocation, cover both inlined allocations in generated C and helpers
+in the runtime. Time an uninstrumented build separately. Reusing memory may
+remove every allocation while leaving most comparisons and data movement intact.
 
 ## Pitfall 1 — refcount traffic on the per-element hot path
 
@@ -195,14 +200,15 @@ let id = if x is Some(_) { self.table.intern(x) } else { sentinel_id }
 Always confirm in the C that the `moonbit_incref`/`moonbit_decref` lines are
 gone for the common path.
 
-## Pitfall 2 — `!=` / `==` on a derived-`Eq` enum becomes a polymorphic call
+## Pitfall 2 — comparisons in a classifier can hide a call
 
-On a payload-free enum with `#derive(Eq)`, `!=` resolves to the generic
-`Eq::not_equal` default impl (an out-of-line polymorphic call) and `==` resolves
-to an out-of-line derived `Eq::equal` call rather than an inline tag compare.
+On a payload-free enum with `#derive(Eq)`, `!=` can leave a call to the
+generic `Eq::not_equal` default implementation and `==` can leave a call
+to the derived `Eq::equal` implementation.
 
-On hot paths, compare with **pattern matching**, which lowers to an inline tag
-test (`switch`):
+If the intent is to check a variant, try **pattern matching** and inspect
+the generated tag test.
+
 - guard form: `guard x.kind() is SomeVariant else { return }`
 - negation: `if !(x.kind() is SomeVariant) { ... }`
 - when a following `match` already dispatches on the value, fold the comparison
@@ -214,8 +220,10 @@ test (`switch`):
     _ => ()
   }
   ```
-Verify the `default__impl...Eq...not_equal` / `...Eq...equal` call is gone and
-replaced by a `switch`.
+
+For integer classifiers, try `b is (0x41..=0x5A | 0x61..=0x7A)` or
+`kind is (LETTER | MARK)` when these express the valid set clearly. Check
+the endpoints and measure the real loop before claiming a speedup.
 
 ## Pitfall 3 — small accessors don't inline across packages
 
@@ -273,6 +281,57 @@ signature with many call sites; add a private fused variant). This removed a
 full re-read + recompute per element (~7% end-to-end) on top of the
 mechanical wins above.
 
+## Pitfall 5 — a callback captures a mutable accumulator
+
+In `let mut total = 0` followed by `scan(xs, x => { total += cost(x) })`,
+check three costs independently. An outer `#inline` hint can still leave a
+callback passed through several helpers.
+
+| Question | Evidence in a native release build |
+|---|---|
+| Is the accumulator boxed? | Look for a `MutLocal` allocation at the caller and writes through that pointer. |
+| Is a closure allocated? | Find the environment allocation and captured fields. Check whether construction is outside or inside the loop. |
+| Is each invocation indirect? | Follow `->code(...)` in C to the call site in assembly, e.g. `blr` on ARM64 or `call *…` in x86-64 AT&T syntax. The C compiler may have resolved the target. |
+
+For a directly invoked callback, try `#locals(f)` on the function accepting
+`f`. Forwarding `f` to another helper can trigger error 4163 (parameter
+escapes), even when both helpers have the annotation. Check the whole chain.
+
+If the cost survives, let the loop return its count and optionally append
+matches to a caller-supplied array. A trait bound lets the compiler specialize
+each helper for the concrete type (see `traits-methods.md`). Compare both
+modes with the original functions, since sharing code can change inlining.
+
+```mbt check
+///|
+fn[T : Eq] scan_matches(
+  xs : ArrayView[T],
+  key : T,
+  out : Array[Int32]?,
+) -> Int32 {
+  let mut count = 0
+  for i, x in xs {
+    if x == key {
+      count += 1
+      if out is Some(positions) {
+        positions.push(i)
+      }
+    }
+  }
+  count
+}
+
+///|
+test "count and emit agree" {
+  let xs : ArrayView[Int32] = [7, 2, 7]
+  let positions = []
+  let count = scan_matches(xs, 7, None)
+  assert_eq(count, 2)
+  assert_eq(scan_matches(xs, 7, Some(positions)), count)
+  assert_eq(positions, [0, 2])
+}
+```
+
 ## SIMD with `V128` (experimental)
 
 `moonbitlang/core/v128` exposes the built-in 128-bit vector type `V128` with
@@ -314,9 +373,10 @@ Caveats:
       leaf cost attributed to it).
 - [ ] Read the generated C for that function; refcount ops and polymorphic
       `Eq` calls accounted for.
-- [ ] Hot enum compares are `is`/`match`, not `!=`/`==`.
+- [ ] Checked whether hot variant tests lower to simple tag comparisons.
 - [ ] No heap value held live across a call between an indexed load and store.
 - [ ] Common-case fast paths guard out fast-returning calls.
 - [ ] Hot cross-package leaves are single branchless expressions.
-- [ ] Measured before/after as means of 3–4 runs each, not single runs.
+- [ ] Checked captured locals, closure construction and indirect calls separately.
+- [ ] Repeated before/after timings and measured allocations separately where relevant.
 - [ ] `moon fmt` + `moon info`; intended `.mbti` change only.
