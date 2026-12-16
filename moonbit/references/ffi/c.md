@@ -326,7 +326,7 @@ For callback patterns (FuncRef, closures, trampolines), see `c-callbacks.md`.
 moon test --target native -v
 ```
 
-Run AddressSanitizer (`scripts/run-asan.mbtx`) to catch memory bugs — see `c-asan.md`.
+Run AddressSanitizer (`MOONBIT_ALLOCATOR=system` + `MOON_CC` wrapper) to catch memory bugs — see `c-asan.md`.
 
 ## Decision table
 
