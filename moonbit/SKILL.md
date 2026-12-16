@@ -48,7 +48,7 @@ Load the matching reference **before** writing code:
 | Task | Read |
 |---|---|
 | `moon` commands (`check`/`build`/`test`/`fmt`/`info`/`run`/`explain`/`moonx`), build artifacts, `README.mbt.md`, spec-driven `declare`, standalone `.mbtx` scripts & policy | `references/toolchain.md` |
-| `moon.mod`, `moon.pkg`, `moon.work` workspaces, imports, `using` re-exports, `internal/` & type ownership, conditional compilation, `#export_name` & `link`, warnings, `dev_build` | `references/project-config.md` |
+| `moon.mod`, `moon.pkg`, `moon.work` workspaces, imports, `using` re-exports, `internal/` & type ownership, conditional compilation, `#export_name` & `link`, warnings, `dev_build`, `--moonbit-unstable-prebuild` | `references/project-config.md` |
 | Semantic navigation (`moon ide outline`/`peek-def`/`find-references`/`rename`/`hover`/`doc`/`workspace-symbols`/`analyze`) | `references/moon-ide.md` |
 | Testing (`inspect`/`debug_inspect`/`json_inspect`, black-box defaults, doc tests, `@test.Test::snapshot`, `@quickcheck` property tests, code coverage) | `references/testing.md` |
 | Proof-carrying code (`.mbtp`, `model`/`*_inv`, `proof_require`/`proof_ensure`/`proof_invariant`/`proof_yield`/`proof_assert`, `moon prove`) | `references/proof.md` |

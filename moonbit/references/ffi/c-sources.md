@@ -54,7 +54,11 @@ options(
 (`link` lives inside `options(...)` with quoted keys; see `project-config.md`.)
 
 > **Portability warning:** `-I`/`-L`/`-l` flags are GCC/Clang conventions.
-> MSVC's `cl.exe` does not accept them.
+> MSVC's `cl.exe` does not accept them. For cross-platform bindings (macOS
+> frameworks, Linux `pkg-config`, Windows SDKs) or link flags that must
+> propagate transitively from a library dependency to downstream executables,
+> use a module-level `--moonbit-unstable-prebuild` `.mbtx` script with
+> `vars` (`${build.*}`) and `link_configs` — see `project-config.md`.
 
 ### Nested source tree (flattening)
 

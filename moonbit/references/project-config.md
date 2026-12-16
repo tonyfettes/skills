@@ -445,7 +445,8 @@ dev_build(rule: "embed", input: "data.txt", output: "embedded.mbt")
 
 Moon does not run `moonlex` / `moonyacc` on `.mbl` / `.mby` files
 automatically: declare them as a `dev_build` input with an explicit generator rule (an undeclared `.mbl`/`.mby`
-in a package is a migration error), and commit the generated `.mbt`.
+in a package is a migration error), and commit the generated `.mbt`. Set
+`MOON_IGNORE_PREBUILD=1` to skip package-level `dev_build` commands.
 
 Generated code example:
 
@@ -455,6 +456,145 @@ let data : String =
   #|hello,
   #|world
   #|
+```
+
+## Module build scripts (`--moonbit-unstable-prebuild`, experimental)
+
+Unlike package-level `rule` / `dev_build` (which generates `.mbt` files only in
+local development), a **module-level build script** runs for every module in
+the dependency graph — including third-party dependencies — to compute dynamic
+native compiler/linker flags and transitive link arguments (macOS frameworks,
+Linux `pkg-config`, Windows SDK `.lib`/`.res`, etc.).
+
+Declare it in `moon.mod`:
+
+```
+options(
+  "--moonbit-unstable-prebuild": "build.mbtx",
+)
+```
+
+### Runtime, trigger rules, and security
+
+- **Supported extensions**: `.mbtx` (preferred — no external runtime required;
+  compiled to standalone Wasm under `<target_dir>/prebuild/<hash>/` and run by
+  `moonrun`, keeping dependency source dirs read-only), `.py` (`python`/`python3`),
+  and `.js`/`.cjs`/`.mjs` (`node`).
+- **When it runs**: only on **native backends** (`native`, `llvm`) and **not**
+  during `moon check` (`moon build` / `test` / `run` / `bench` run it). It
+  re-runs on every native build (`rerun_if` is parsed but not yet acted on).
+  `MOON_IGNORE_PREBUILD` applies only to package-level `dev_build`, not this script.
+- **Working directory**: module root.
+- **Security**: executes arbitrary code during builds, including from
+  dependencies — only trust dependencies whose build scripts you audit.
+
+### Inputs (environment variables)
+
+Read inputs from `MOON_*` environment variables (legacy `stdin` JSON is
+deprecated):
+
+| Variable | Value |
+|---|---|
+| `MOON_MOD` | Path to the module's `moon.mod` (or `moon.mod.json`) |
+| `MOON_BUILD_DIR` | Caller-owned writable directory under `_build/.../prebuild/<hash>/` — write generated artifacts here instead of mutating module sources |
+| `MOON_HOST_OS` | Host OS (`"linux"`, `"macos"`, `"windows"`, …) |
+| `MOON_HOST_ARCH` | Host arch (`"x86_64"`, `"aarch64"`, …) |
+| `MOON_BACKEND` | Selected backend (`"native"`, `"llvm"`) |
+| `MOON_PROFILE` | `"debug"` or `"release"` |
+| `MOON_JOBS` | Parallel job count (`-j`) |
+
+### Output protocol (`stdout` JSON)
+
+Print one JSON object to `stdout` (send logs/subprocess output to `stderr`;
+exit non-zero on failure):
+
+```json
+{
+  "vars": {
+    "MACOS_STUB_FLAGS": "-ObjC -fblocks",
+    "LINUX_STUB_FLAGS": ""
+  },
+  "link_configs": [
+    {
+      "package": "owner/mod/subpkg",
+      "link_flags": "-framework AppKit",
+      "link_libs": ["SDL3"],
+      "link_search_paths": ["/opt/local/lib"]
+    }
+  ]
+}
+```
+
+- **`vars`** (`Map[String, String]`): referenced in **that module's own**
+  `moon.pkg` files as `${build.NAME}` (`[a-zA-Z0-9_]+`). Substituted in
+  `options(link: { "native": { ... } })` fields: `"cc"`, `"stub-cc"`,
+  `"cc-flags"`, `"stub-cc-flags"`, and `"cc-link-flags"`.
+  - **Always emit every referenced key** (use `""` on non-matching OSes):
+    missing keys warn and expand to `""`, and if `vars` is completely empty
+    (`{}`), substitution is skipped so literal `${build.NAME}` remains.
+  - Flag strings are split with POSIX `shlex`: quote paths with spaces and
+    normalize Windows `\` to `/` before quoting so backslashes are not treated
+    as escapes.
+- **`link_configs`** (array of `{ package, link_flags?, link_libs?, link_search_paths? }`):
+  - `package` must belong to the **same module** (e.g. `"owner/mod"` for the
+    root package or `"owner/mod/subpkg"`).
+  - **Propagated transitively** to downstream native executables and tests in
+    dependency order (whereas `moon.pkg` `"cc-link-flags"` applies only to the
+    executable/test package itself).
+  - `link_libs` lowers portably to `-l<name>` (GCC/Clang) or `<name>.lib`
+    (MSVC); `link_search_paths` lowers to `-L<path>` or `/LIBPATH:<path>`;
+    `link_flags` is `shlex`-split and passed verbatim.
+
+### Idiomatic `.mbtx` build script
+
+```moonbit
+----
+import {
+  "moonbitlang/core/env",
+  "moonbitlang/core/async/process",
+}
+----
+
+///|
+fn main {
+  let (links, mac, linux) = match @env.get_env_var("MOON_HOST_OS") {
+    Some("macos") => {
+      let link : Json = {
+        "package": "owner/my_binding",
+        "link_flags": "-framework AppKit",
+      }
+      ([link], "-ObjC", "")
+    }
+    Some("linux") => {
+      let res = @process.run(
+        "pkg-config",
+        ["--cflags", "gio-2.0"],
+        stdout=Collect,
+        accepted_exit_code=code => code == 0,
+      )
+      ([], "", res.stdout_text().trim().to_owned())
+    }
+    _ => ([], "", "")
+  }
+  let output : Json = {
+    "vars": { "MACOS_STUB_FLAGS": mac, "LINUX_STUB_FLAGS": linux },
+    "link_configs": links,
+  }
+  println(output.stringify())
+}
+```
+
+And in `moon.pkg`:
+
+```
+options(
+  "native-stub": ["stub_macos.c", "stub_linux.c"],
+  link: {
+    "native": {
+      "stub-cc-flags": "${build.MACOS_STUB_FLAGS} ${build.LINUX_STUB_FLAGS}",
+    },
+  },
+)
 ```
 
 ## More
