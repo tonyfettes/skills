@@ -43,6 +43,7 @@ location.
 - **Package exploration**: `moon ide doc "@pkg"` — list all exported symbols
   - `moon ide doc "@json"` — the `@json` package
   - `moon ide doc "@encoding/utf8"` — nested package
+- **Multiple queries**: `moon ide doc "String" "Array" "@json"` — run several queries in one invocation
 - **Globbing**: `moon ide doc "String::*rev*"` — all methods with `rev` in name
 
 ### Examples

@@ -95,7 +95,7 @@ attribute per parameter; stack several on one function):
 ```mbt nocheck
 #label_migration(x, fill=true, msg="x will become required")   // optional → required:
 #label_migration(y, fill=false, msg="y will be removed")       //   warns on call sites that OMIT x
-fn evolve(x? : Int = 0, y? : Int = 1) -> Int { ... }           // fill=false: warns on sites that PASS y
+fn evolve(x~ : Int = 0, y~ : Int = 1) -> Int { ... }           // fill=false: warns on sites that PASS y
 
 #label_migration(count, allow_positional=true)   // positional → labelled:
 fn take(count~ : Int) -> Int { ... }             //   take(3) still compiles, warns to use count=3

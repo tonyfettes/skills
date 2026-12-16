@@ -1,7 +1,7 @@
 # MoonBit Strings & Regex
 
 `String`/`StringView` (immutable UTF-16, indexing/slicing safety, `trim`/`to_owned()`,
-UTF-8 truncation, length-major ordering), interpolation (`\{...}`, `<+`/`<?`
+UTF-8 truncation, length-major ordering), interpolation (`\{...}`, `<+`
 streaming), multi-line strings, and regex (`re"..."` literals, `=~` matching).
 Split out of the former `strings-data.md` — string/`Bytes` patterns are in
 `pattern-matching.md`, Arrays/`Map`/`Iter`/views are in `collections.md`,
@@ -129,44 +129,36 @@ Expressions inside `\{}` must be single-line expressions. Nested
 interpolations and string literals are supported, but line breaks inside `\{}`
 are not.
 
-### `<+` and `<?` macros for streaming interpolation
+### `<+` streaming string interpolation
 
-String interpolation can be streamed directly into a
-`Logger`/`StringBuilder`-style writer with `<+`, or conditionally through an
-optional writer with `<?`:
+Stream an interpolated string (or multi-line `$|` template string) directly into
+a `Logger`/`StringBuilder`-style writer with `<+`:
 
-```mbt nocheck
-writer <+ "hello \{x}"
-writer <+ {"key1": value, "key2": value2}
-lhs <? "hello \{x}"
-lhs <? {"key1": value, "key2": value2}
+```mbt check
+///|
+test "streaming interpolation with <+" {
+  let x = 42
+  let sb = StringBuilder()
+  sb <+ "hello \{x}"
+  inspect(sb, content="hello 42")
+
+  let opt : StringBuilder? = Some(sb)
+  if opt is Some(w) {
+    w <+ "!"
+  }
+  inspect(sb, content="hello 42!")
+}
 ```
 
-This expands to calls on the writer:
+For `writer <+ "hello \{x}"`, MoonBit expands the literal segments to
+`writer.write_string("hello ")` and each interpolated expression to
+`writer.write_string_interpolation(x)`. Because MoonBit allows local methods on
+foreign types, a package can adapt a custom writer type (e.g. an HTML or JSON
+builder) by defining `write_string` and `write_string_interpolation`.
 
-```mbt nocheck
-writer.write_string("hello ")
-writer.write(x)
-writer.write_object_begin()
-writer.write_object_field("key1", value)
-writer.write_object_field("key2", value2)
-writer.write_object_end()
-if lhs is Some(l) { l <+ "hello \{x}" }
-```
-
-Literal string segments use `write_string`; interpolated expressions use
-`write`. For `<?`, `None` performs no write; `Some(writer)` applies the same
-`<+` expansion to the wrapped writer. The right-hand side of `<+` and `<?`
-must be a template string / multiline template string or a map object literal,
-not an arbitrary expression.
-
-The expansion is macro-style: it depends on how the writer type implements
-`write_string` and `write` for template strings, plus `write_object_begin`,
-`write_object_field`, and `write_object_end` for map object literals. Types
-such as HTMLBuilder or JSONBuilder can support interpolation and streaming
-with the same syntax but different semantics. Because MoonBit allows local
-methods on foreign types, a package can adapt an existing writer type to this
-syntax by adding those local writer methods.
+For an optional writer, unwrap it first (`if writer is Some(w) { w <+ "..." }`);
+the older `writer <? ...` and structured `writer <+ { ... }` forms are
+deprecated (warning 0027).
 
 ### Multi-line strings
 

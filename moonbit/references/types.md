@@ -140,7 +140,7 @@ priv struct Sized {
 }
 
 ///|
-fn Sized::Sized(x~ : Int, y? : Int = x) -> Sized {   // labelled + optional, default sees earlier params
+fn Sized::Sized(x~ : Int, y~ : Int = x) -> Sized {   // labelled + defaulted, default sees earlier params
   { x, y }
 }
 

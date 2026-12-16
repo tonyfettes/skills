@@ -34,7 +34,7 @@ Load the matching reference **before** writing code:
 | Core syntax (record update, `const`, `Option`/`guard ... else` idioms, primitives/`BigInt`, `letrec`, label/optional params, `SourceLoc`) | `references/language.md` |
 | Types (`struct`/`enum`/`extenum`/tuple-struct newtypes, custom constructors `T::T`), visibility, modeling absence | `references/types.md` |
 | Pattern matching (`match`/`is`, array/view, string/`Bytes`, bitstring, `Map`, `Json`, `or`/`as`/ranges) | `references/pattern-matching.md` |
-| Strings, `StringView` (`trim`, `.to_owned()`), UTF-16/UTF-8 safety, slicing/truncation, length-major ordering, interpolation (`<+`/`<?`), regex (`re"..."`, `=~`) | `references/strings-regex.md` |
+| Strings, `StringView` (`trim`, `.to_owned()`), UTF-16/UTF-8 safety, slicing/truncation, length-major ordering, interpolation (`<+`), regex (`re"..."`, `=~`) | `references/strings-regex.md` |
 | Arrays, `Map`, view types (`ArrayView`, `MutArrayView`, `BytesView`, `StringView`), spread `..x`, `Iter`/`iter()` protocol | `references/collections.md` |
 | `Bytes`, byte containers (`Buffer()`, `MutArrayView[Byte]`), `BytesView` | `references/bytes.md` |
 | Checked errors (`suberror`, `raise`/`catch`/`noraise`, `raise?`, variant `Show` text, expected-failure tests) | `references/errors.md` |
@@ -47,10 +47,11 @@ Load the matching reference **before** writing code:
 
 | Task | Read |
 |---|---|
-| `moon` commands (`check`/`build`/`test`/`fmt`/`info`/`run`), build artifacts, `README.mbt.md`, spec-driven `declare`, standalone `.mbtx` scripts | `references/toolchain.md` |
-| `moon.mod`, `moon.pkg`, `moon.work` workspaces, imports, `using` re-exports, `internal/` & type ownership, conditional compilation, `link`, warnings, `dev_build` | `references/project-config.md` |
+| `moon` commands (`check`/`build`/`test`/`fmt`/`info`/`run`/`explain`/`moonx`), build artifacts, `README.mbt.md`, spec-driven `declare`, standalone `.mbtx` scripts & policy | `references/toolchain.md` |
+| `moon.mod`, `moon.pkg`, `moon.work` workspaces, imports, `using` re-exports, `internal/` & type ownership, conditional compilation, `#export_name` & `link`, warnings, `dev_build` | `references/project-config.md` |
 | Semantic navigation (`moon ide outline`/`peek-def`/`find-references`/`rename`/`hover`/`doc`/`workspace-symbols`/`analyze`) | `references/moon-ide.md` |
 | Testing (`inspect`/`debug_inspect`/`json_inspect`, black-box defaults, doc tests, `@test.Test::snapshot`, `@quickcheck` property tests, code coverage) | `references/testing.md` |
+| Proof-carrying code (`.mbtp`, `model`/`*_inv`, `proof_require`/`proof_ensure`/`proof_invariant`/`proof_yield`/`proof_assert`, `moon prove`) | `references/proof.md` |
 | Refactoring, API shrinkage, package splits, readability rules, published API shims (`#alias`, `#as_free_fn`, `#deprecated`, `#label_migration`, `#visibility`, `#alert`/`#internal`) | `references/refactoring.md` |
 | Publishing to mooncakes.io (`.moonignore`, semver/MVS, `moon publish`/`deprecate`/`install`/`upgrade`) | `references/publishing.md` |
 

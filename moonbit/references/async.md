@@ -22,9 +22,9 @@ If an existing codebase still pins the legacy registry package
 `moonbitlang/async` (0.22.x), see `references/async-legacy.md` (its types are
 distinct from `core/async`).
 
-## Setup, `async fn main`, and `async test`
+## Setup, `fn main`, and `async test`
 
-Import `moonbitlang/core/async` (required for `async fn main` and `async test`)
+Import `moonbitlang/core/async` (required for async `fn main` and `async test`)
 plus the subpackages you use (no `moon.mod` dependency needed):
 
 1. In `moon.mod`, set `preferred_target = "native"` (or `"wasm"`).
@@ -37,10 +37,10 @@ plus the subpackages you use (no `moon.mod` dependency needed):
    supported_targets = "native"
    pkgtype(kind: "executable")
    ```
-3. In `main.mbt`, write `async fn main` and call async functions directly:
+3. In `main.mbt`, write `fn main` (MoonBit 1.0 infers `async` and `raise` effects on `main` from its body; `async fn main` is also accepted) and call async functions directly:
    ```mbt nocheck
    ///|
-   async fn main {
+   fn main {
      @async.with_task_group(group => {
        group.spawn_bg(() => {
          @async.sleep(50)

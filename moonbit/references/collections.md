@@ -80,6 +80,30 @@ test "spread in literals" {
 
 This is the construction-side counterpart of the `..` rest pattern.
 
+### List comprehensions (`[ for x in xs => expr ]`)
+
+Array comprehensions work over any iterable (`Array`, `FixedArray`, `ArrayView`,
+ranges, `Map`, custom `iter()`), and overload to both `Array[T]` and
+`ReadOnlyArray[T]` (ideal for dense top-level lookup tables without `makei`
+ceremony):
+
+```mbt check
+///|
+let squares : ReadOnlyArray[Int] = [for i in 0..<5 => i * i]
+
+///|
+test "comprehensions" {
+  let fixed : FixedArray[Int] = [1, 2, 3]
+  let doubled = [for x in fixed => x * 2]
+  assert_eq(doubled, [2, 4, 6])
+  assert_eq(squares[4], 16)
+}
+```
+
+**Constraint:** comprehension bodies **cannot** call error-raising functions.
+When mapping with a fallible function, use an explicit `for` loop that pushes
+into an output array so checked errors propagate normally.
+
 
 ## Map (mutable, insertion-order preserving)
 

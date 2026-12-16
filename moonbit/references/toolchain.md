@@ -25,14 +25,16 @@ imports, conditional compilation, link config, warnings, pre-build) is in
   moon run -e 'fn main { println("Hello, MoonBit!") }'
   ```
 - `moon run --target wasm <pkg>` — run a local package as linear-memory Wasm; `moonx user/module/pkg@1.2.3 [args]` runs a registry executable or a `.mbtx` script without installing it
-- `moon build` — build project (`--target` supported)
-- `moon check` — type check without building. Use REGULARLY — it is fast. (`--target` supported.) A successful check also refreshes each local package's `pkg.generated.mbti` (only when its content changed; `--no-mbti` skips this), so expect `.mbti` diffs after plain `moon check`
+- `moon build` — build project (`--target` and `--diagnostic-limit <N>` supported)
+- `moon check` — type check without building. Use REGULARLY — it is fast. (`--target` and `--diagnostic-limit <N>` supported.) A successful check also refreshes each local package's `pkg.generated.mbti` (only when its content changed; `--no-mbti` skips this), so expect `.mbti` diffs after plain `moon check`
 - `moon check --warn-list +unnecessary_annotation` — enable warning 73 for redundant annotations and over-qualified constructors
 - `moon check --target all` — type check for all backends
 - `moon info` — type check AND regenerate `pkg.generated.mbti` files; review `.mbti` diffs as the public-API signal.
-- `moon explain` — show built-in documentation for compiler diagnostics
-  - `moon explain --diagnostics` lists warning mnemonics and IDs
-  - `moon explain --diagnostics 31` / `moon explain --diagnostics unused_optional_argument` explains a specific warning
+- `moon explain` — show built-in documentation for compiler diagnostics and attributes:
+  - `moon explain --diagnostic` lists warning mnemonics and IDs
+  - `moon explain --diagnostic 31` / `moon explain --diagnostic unused_optional_argument` explains a specific warning
+  - `moon explain --attribute` lists supported attributes (`#deprecated`, `#alias`, `#export_name`, `#non_exhaustive`, `#cfg`, `#coverage.skip`, `#warnings`, etc.)
+  - `moon explain --attribute export_name` explains a specific attribute and its supported forms
 - Dependency & registry commands (`moon add`, `remove`, `update`, `fetch`, `search`, `view`, `tree`) — see `project-config.md` and `publishing.md`.
 - `moon fmt` — format code (`moon fmt --check` for CI); also normalizes `moon.mod`/`moon.pkg` and migrates legacy JSON manifests.
 - `moon check -w` / `moon build -w` — watch mode: re-run on file changes
@@ -140,13 +142,14 @@ import {
 ----
 
 ///|
-async fn main {
+fn main {
   ...
 }
 ```
 
-Use `async fn main` only when the script depends on async packages. Import the
-base async package when the current async package docs require it.
+MoonBit 1.0 infers `async` and `raise` effects on `fn main` from its body (still
+import `"moonbitlang/core/async"` when calling async APIs; `async fn main` also
+remains valid).
 
 Import-block resolution rules (moon 0.1.20260716+):
 
@@ -169,18 +172,33 @@ Arguments after `--` are passed to the script. `moon check`, `moon test`,
 `moon fmt`, and `moon ide` all accept a `.mbtx` path; `moonx script.mbtx args`
 runs it as linear-memory Wasm.
 
-Experimental: a script run on Wasm may embed a Moonrun permission policy as a
-leading `// policy:` comment block (YAML after stripping `// `); relative
-paths resolve from the script directory, and an empty list denies that
-capability. The format may change — check `moonx --help` before relying on it.
+Experimental Wasm permission policies (`moonx --experimental-policy <policy.json>`):
+supply a deny-by-default JSON policy file to grant only required host
+capabilities (`env`, `fs`, `network`, `process`). For process automation, prefer
+narrow `process.allow` entries with exact `program` and `args_prefix` over
+unrestricted spawn; note that the policy authorizes launching the child process
+but does not sandbox the child itself.
 
-```moonbit
-// policy:
-//   env:
-//     from_host: [PATH]
-//   fs:
-//     read: [.]
+```json
+{
+  "env": { "from_host": ["PATH", "HOME", "MOON_HOME"] },
+  "process": {
+    "allow": [
+      {
+        "program": "moon",
+        "args_prefix": ["check", "--target", "all", "--output-json"]
+      }
+    ]
+  }
+}
 ```
+
+```sh
+moonx --experimental-policy policy.json script.mbtx [args...]
+```
+
+(Inline `// policy:` YAML comment headers have also been used experimentally —
+check `moonx --help` for the current CLI flags.)
 
 ### Common script-specific checks
 

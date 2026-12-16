@@ -89,6 +89,11 @@ assert_true(
 
 All `async` functions can raise errors without explicitly stating `raise`.
 
+**Returning a function from a raising function**: parenthesize the returned
+function type before `raise` — `-> ((A) -> B) raise E`, not `-> (A) -> B raise E`
+(the unparenthesized form attaches `raise E` to the returned function type
+rather than the outer function).
+
 ### Variant suberrors carry their display text in `Show`
 
 Give package-owned `suberror` types one variant per distinct failure cause

@@ -196,9 +196,23 @@ Passing `Video` to an extern emits the literal `32` — no wrapper object.
 
 ## Exporting to the host
 
-Public top-level functions (not methods, not polymorphic) are exported via the
-`link` config in `moon.pkg`; `"name:alias"` renames the export. The config only
-affects the package that declares it.
+For new foreign-library exports, declare `pkgtype(kind: "foreign_library")` in
+`moon.pkg` and annotate public, non-generic, non-method functions (with no
+optional parameters) using `#export_name("...")` (see `project-config.md` and
+`moon explain --attribute export_name`):
+
+```mbt nocheck
+///|
+#export_name("add")
+pub fn add_one(value : Int32) -> Int32 {
+  value + 1
+}
+```
+
+When export names must differ per backend or you need backend-specific linker
+flags, configure `options(link: { ... })` in `moon.pkg` (`"name:alias"` renames
+an export in legacy `"exports"` lists). Both forms only affect the package that
+declares them:
 
 ```
 options(

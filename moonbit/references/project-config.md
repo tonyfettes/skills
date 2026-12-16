@@ -300,9 +300,42 @@ per-package `supported_targets` lets each command build only the packages that
 match its `--target`, while `shared/` compiles everywhere. Verify the whole
 matrix with `moon check --deny-warn --target all` and `moon test --target all`.
 
-## Link configuration
+## Link configuration & exports
 
-Place `link` inside `options(...)` with quoted backend and option keys:
+### Exporting functions (`#export_name` + `foreign_library`)
+
+Prefer `#export_name("...")` on functions in a `pkgtype(kind: "foreign_library")`
+package over backend-specific `exports` lists in `options(link: ...)`:
+
+```moonbit
+// moon.pkg
+pkgtype(kind: "foreign_library")
+```
+
+```mbt nocheck
+///|
+#export_name("add")
+pub fn add_one(value : Int32) -> Int32 {
+  value + 1
+}
+```
+
+Rules (run `moon explain --attribute export_name` for details):
+
+- The exported function must be `pub`, non-generic, have no optional arguments,
+  not be a method, and have a body.
+- Export names must be unique within the package (native requires valid C
+  identifiers; Wasm accepts UTF-8 names).
+- Exports are scoped to the artifact-producing package; wrap dependency
+  functions there if you need to re-export them.
+- Native `foreign_library` produces a static archive (`.a` / `.lib`), not a
+  shared library, and the host must call `moonbit_init()` first.
+
+### Backend link options
+
+Place backend-specific linker settings in `options(link: { ... })` with quoted
+backend and option keys (use `"exports"` here only when export sets/names must
+differ by backend or source cannot be annotated):
 
 ```
 options(
@@ -388,8 +421,8 @@ Common warning numbers (current defaults):
 - `73` / `unnecessary_annotation` — redundant annotations and over-qualified constructors (off by default)
 - `82` / `ambiguous_braces` — bare `{}` (empty map / block / struct / JSON); write `Map([])`, `{ () }`, `T::{}`, or `Json::empty_object()`
 
-Run `moon explain --diagnostics` to see all available warnings (mnemonic, id,
-and default state).
+Run `moon explain --diagnostic` to see all available warnings (mnemonic, id,
+and default state), and `moon explain --attribute` to list supported attributes.
 
 ## Pre-build commands (`rule` / `dev_build`)
 

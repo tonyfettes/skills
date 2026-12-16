@@ -121,6 +121,10 @@ Writing good invariants:
 3. **Edge cases with `||`** — e.g. `i == 0 || arr[i-1] < value`.
 4. **Reasoning covers three aspects** — Preservation (each `continue` maintains invariants), Termination (decreasing measure), Correctness (invariants at exit imply postcondition).
 
+For full Why3-backed proof-carrying code (`.mbtp` models/predicates/lemmas,
+`proof_require`/`proof_ensure`/`proof_yield`/`proof_decrease`/`proof_assert`,
+and `moon prove`), see `proof.md`.
+
 ### State loops with functional `for`
 
 Write state loops as a functional `for` with one binder per state value, `match`

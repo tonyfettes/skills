@@ -380,7 +380,7 @@ struct DataView(String)
 struct Data {}
 
 #alias("_[_:_]")
-fn Data::as_view(_self : Self, start? : Int = 0, end? : Int) -> DataView {
+fn Data::as_view(_self : Self, start~ : Int = 0, end? : Int) -> DataView {
   DataView("[\{start}, \{end.unwrap_or(100)})")
 }
 // data[2:5]  // DataView("[2, 5)")

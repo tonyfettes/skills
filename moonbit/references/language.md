@@ -149,6 +149,30 @@ test "numeric literal forms" {
 ```
 
 
+### Integer arithmetic, shifts, and literal methods
+
+- **32-bit `Int` wrapping & shifts**: `Int` arithmetic wraps modulo 2^32.
+  Right shift (`>>`) is arithmetic on signed `Int`, and shift counts are masked
+  to 5 bits (`1 << 32 == 1`). For a logical right shift on `Int`, reinterpret
+  through unsigned: `((-8).reinterpret_as_uint() >> 1).reinterpret_as_int()`.
+- **Remainder sign**: `%` preserves the sign of the left operand (`-1 % 256 == -1`).
+- **Methods on integer literals**: parenthesize the literal so `.` is not parsed
+  as a decimal point — `(65).to_byte()`, not `65.to_byte()`.
+- **Deterministic PRNG (`@random`)**: `@random.Rand::new()` is a reproducible
+  PRNG, not cryptographic OS entropy — do not use `@random` (or `@env.now()`)
+  for keys, IVs, salts, or tokens.
+
+```mbt check
+///|
+test "integer shifts, remainder, and literal method calls" {
+  assert_eq(1 << 32, 1)
+  assert_eq((-8) >> 1, -4)
+  assert_eq(((-8).reinterpret_as_uint() >> 1).reinterpret_as_int(), 2147483644)
+  assert_eq(-1 % 256, -1)
+  assert_eq((65).to_byte(), b'A')
+}
+```
+
 ## Reference semantics
 
 MoonBit passes most types by reference semantically (optimizer may copy immutables). No `mut` needed on parameters to mutate their fields:
@@ -215,7 +239,7 @@ fn g(
   positional : Int,
   required~ : Int,
   optional? : Int,                            // no default => Option
-  optional_with_default? : Int = 42,          // default => plain Int
+  optional_with_default~ : Int = 42,          // default => plain Int
 ) -> String {
   let _ : Int = positional
   let _ : Int = required
@@ -237,11 +261,12 @@ test {
 }
 ```
 
-Declare optional parameters directly with `arg? : Type` (which already binds
-`Type?` inside the body — adding `?` to the type creates a nested `Type??`), or
-with a default `arg? : Type = default` (which binds plain `Type` inside). Prefer
-labelled optional parameters directly on the function signature over an
-options-bag struct so call sites stay concise.
+Use `arg~ : Type` for a required label, `arg~ : Type = default` for a defaulted
+label (bound as plain `Type`; `moon fmt` rewrites the older `arg? : Type = default`
+spelling to `arg~ : Type = default`), and `arg? : Type` for an omitted optional
+parameter (already bound as `Type?` inside the body — adding `?` to the type
+creates a nested `Type??`). Prefer labelled optional parameters directly on the
+function signature over an options-bag struct so call sites stay concise.
 
 ### Autofill arguments: `SourceLoc` / `ArgsLoc`
 
