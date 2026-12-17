@@ -2,10 +2,8 @@
 
 `String`/`StringView` (immutable UTF-16, indexing/slicing safety, `trim`/`to_owned()`,
 UTF-8 truncation, length-major ordering), interpolation (`\{...}`, `<+`
-streaming), multi-line strings, and regex (`re"..."` literals, `=~` matching).
-Split out of the former `strings-data.md` — string/`Bytes` patterns are in
-`pattern-matching.md`, Arrays/`Map`/`Iter`/views are in `collections.md`,
-`Bytes` in `bytes.md`, primitives in `language.md`.
+streaming), multi-line strings, and regex (`re"..."`/`reb"..."`, `=~`,
+`lexmatch`, `lexscan`).
 
 ## String (immutable UTF-16)
 
@@ -32,19 +30,16 @@ default to `[]` indexing for user text:
   surrogate pair moves inward (silently dropping that character — use
   `split_at(i)` for a lossless partition). See `collections.md` ("Slicing modes")
   for `exact_view` / `get_view` / `unsafe_view`.
-- **Safe truncation**: `text[:max].to_owned()` (or `clamped_view`) never splits a
-  surrogate pair. To bound by an external **UTF-8 byte** limit, clamp UTF-16 units
-  to a third of it (each UTF-16 code unit encodes to at most 3 UTF-8 bytes):
+- **Safe truncation**: `text[:max].to_owned()` never splits a surrogate pair. To
+  bound by an external **UTF-8 byte** limit, clamp UTF-16 units to a third of it
+  (each UTF-16 code unit encodes to at most 3 UTF-8 bytes):
   ```mbt nocheck
   let title = title.trim()[:1024 / 3].to_owned()   // ≤ 1024 UTF-8 bytes
   ```
-- **Comparing against a literal needs no conversion**: a string literal infers as
-  `StringView`, so `assert_eq(captured.trim(), "ok")` works directly.
-- **Materialize an owned `String` with `.to_owned()`** when ownership is required:
-  ```mbt nocheck
-  let owned : String = captured.trim().to_owned()
-  ```
-  Keep the `StringView` unless an owned `String` is actually needed.
+- **Predicates & literals**: `has_prefix`, `has_suffix`, `contains`, `length()`;
+  string literals infer as `StringView`, so `assert_eq(captured.trim(), "ok")`
+  needs no conversion. Materialize an owned `String` with `.to_owned()` only
+  when ownership is required.
 
 ```mbt check
 ///|
@@ -54,9 +49,7 @@ test "string indexing and utf8 encode/decode" {
   guard b0 is ('\n' | 'h' | 'b' | 'a'..='z') && s is [.. "hello", .. rest] else {
     fail("unexpected string content")
   }
-  guard rest is " world" else {            // always write the else — even in tests,
-    fail("unexpected suffix: \{rest}")     // raise via fail(...) instead of panicking
-  }
+  guard rest is " world" else { fail("unexpected suffix: \{rest}") }
 
   let b1 : Char? = s.get_char(0)
   assert_true(b1 is Some('a'..='z'))
@@ -78,9 +71,10 @@ test "string indexing and utf8 encode/decode" {
 
 ### Ordering is by LENGTH first, not dictionary order
 
-`String::compare` (and therefore `<`, `sort()`, `Map`/`Set` ordering on string
-keys) compares **length before content**. `"b" < "aa"` is `true`. Sorting
-produces length-major groups, alphabetical only within one length:
+`String::compare` (and therefore `<`, `sort()`, and ordered containers
+`@sorted_map.SortedMap` / `@sorted_set.SortedSet` — whereas `Map`/`Set` preserve
+insertion order) compares **length before content**. `"b" < "aa"` is `true`.
+Sorting produces length-major groups, alphabetical only within one length:
 
 ```mbt check
 ///|
@@ -104,9 +98,10 @@ the built-in order is fine — say so in a comment so the next reader does not
 "fix" it. When the test only means "these are the elements", assert membership
 and length instead of sorting at all.
 
-### String interpolation && StringBuilder
+### String interpolation and `StringBuilder`
 
-`\{expr}` for interpolation; custom types must implement `Show`:
+`\{expr}` for interpolation; custom types must implement `Show`. `StringBuilder()`
+takes an optional `size_hint~` counting UTF-16 code units:
 
 ```mbt check
 ///|
@@ -118,10 +113,6 @@ test "string interpolation" {
 
   // Quoted map keys are allowed inside interpolation expressions.
   println("'cache' section: \{config["cache"]}")
-
-  let sb = StringBuilder()
-  sb <+ "[\{[ for x in [1, 2, 3] => "\{x}" ].join(",")}]"
-  inspect(sb, content="[1,2,3]")
 }
 ```
 
@@ -156,9 +147,8 @@ For `writer <+ "hello \{x}"`, MoonBit expands the literal segments to
 foreign types, a package can adapt a custom writer type (e.g. an HTML or JSON
 builder) by defining `write_string` and `write_string_interpolation`.
 
-For an optional writer, unwrap it first (`if writer is Some(w) { w <+ "..." }`);
-the older `writer <? ...` and structured `writer <+ { ... }` forms are
-deprecated (warning 0027).
+For an optional writer, unwrap it first (`if writer is Some(w) { w <+ "..." }`)
+and stream string or `$|` template literals directly with `<+`.
 
 ### Multi-line strings
 
@@ -252,14 +242,63 @@ Semantics and gotchas:
   match from the search position.
 - **Character classes use POSIX syntax inside brackets**: `[[:digit:]]`,
   `[[:space:]]`, `[[:word:]]`, `[[:alpha:]]`, `[[:xdigit:]]`; negate as
-  `[^[:digit:]]` (Perl shorthand escapes like `\d`/`\s`/`\w` are unsupported).
+  `[^[:digit:]]`.
 - `^`/`$` are non-multiline (whole-input) anchors. `.` matches any char
-  including newline.
+  including newline. `\b`/`\B` word boundaries work in both `Regex` values and
+  `=~`.
 - Named groups `(?<id>...)` are engine metadata for `Regex::execute` /
-  `MatchResult::named_group`; introduce MoonBit binders with `as` in `=~`.
+  `MatchResult::named_group`; introduce MoonBit binders with `as` in `=~` /
+  `lexmatch` / `lexscan` (`as` is disallowed under alternation or quantifiers).
 - Match a literal `{` with `[{]`, Unicode escapes with `\uXXXX` / `\u{...}`, and
-  a literal dash inside char classes with `\-`.
-- `\b`/`\B` work on first-class `Regex` values but not (yet) in `=~` constant
-  contexts. No lookahead/lookbehind/backreferences.
+  a literal dash inside char classes with `\-`. No lookahead, lookbehind, or
+  backreferences.
 - Quantifiers: `*` `+` `?` `{n}` `{n,}` `{n,m}` plus non-greedy `?` variants;
   groups `(...)`, `(?:...)`; alternation `|`.
+
+### `lexmatch`, `lexscan`, and `BytesRegex` (`reb"..."`)
+
+For multi-branch regex dispatch or cursor-based lexing, use the compiled
+statement/expression forms — zero `MatchResult` allocation:
+
+- **`lexmatch input [with longest] { ... }`**: matches a `StringView` (with
+  `re"..."`) or `BytesView` (with `reb"..."`) against ordered regex arms. Add
+  `with longest` for longest-match (lexer) tie-breaking.
+- **`lexscan target { ... }`**: advances a cursor in place across arms. Built-in
+  cursors (all in prelude, from `moonbitlang/core/lexbuf`): `StringScanner(s)`,
+  `BytesScanner(b)`, `Lexbuf`, `AsyncLexbuf`, `BytesLexbuf`, `AsyncBytesLexbuf`,
+  or any type implementing `Scannable` / `BytesScannable`.
+- **`BytesRegex` (`reb"..."`)**: byte-level compiled regex for ASCII/binary
+  protocols without UTF-16 decoding.
+
+```mbt check
+///|
+test "lexmatch, lexscan, and BytesRegex" {
+  // Multi-branch matching with capture + trailing slice
+  let kv : (StringView, StringView)? = lexmatch ("key=42" : StringView) {
+    (re"^" + (re"[[:alpha:]]+" as k) + re"=", after=v) => Some((k, v))
+    _ => None
+  }
+  assert_eq(kv, Some(("key", "42")))
+
+  // Cursor-based scanning with prelude StringScanner
+  let scanner = StringScanner("ab12")
+  let tokens : Array[String] = []
+  for ;; {
+    lexscan scanner {
+      re"^$" => break
+      re"^[[:alpha:]]+" as w => tokens.push("word:\{w}")
+      re"^[[:digit:]]+" as n => tokens.push("num:\{n}")
+      _ => fail("unexpected token")
+    }
+  }
+  assert_eq(tokens, ["word:ab", "num:12"])
+
+  // Byte-level regex (`reb"..."`) over BytesView / BytesScanner
+  let bs = BytesScanner(b"OK 200")
+  let status = lexscan bs {
+    reb"^OK " + (reb"[0-9]+" as code) => code
+    _ => fail("bad status")
+  }
+  assert_eq(status, b"200")
+}
+```

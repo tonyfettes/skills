@@ -1,64 +1,67 @@
 # MoonBit Async (`moonbitlang/core/async`)
 
 Single-threaded cooperative multitasking with structured concurrency, built into
-the standard library (`moonbitlang/core/async`). MoonBit has no `await` keyword
-— async functions and tests use the `async` prefix (`[pub] async fn ...`,
-`async test ...`) and raise implicitly (add `noraise` only when non-raising; see
-`errors.md`). `defer` / `errdefer` semantics live in `control-flow.md`.
+the standard library (`moonbitlang/core/async`). Async functions and tests use
+the `async` prefix (`[pub] async fn ...`, `async test ...`), call other async
+functions directly without a call-site keyword, and raise implicitly (add
+`noraise` only when non-raising; see `errors.md`). `defer` / `errdefer`
+semantics live in `control-flow.md`.
 
 **Targets.** Full support on `native` and `wasm` (Wasm1) across
 Linux/macOS/Windows; browser-compatible subset on `js` (HTTP client +
 `@js_async`); unsupported on `wasm-gc`. A few APIs (`@raw_fd`,
 `Directory::open`/`remove`) are `native`-only.
 
-**API discovery.** Inspect `${MOON_HOME}/lib/core/async/<subpkg>/pkg.generated.mbti`
-(and `README.mbt.md`) for exact signatures. Each subpackage (`.../io`, `.../fs`,
-`.../process`, `.../stdio`, `.../http`, `.../websocket`, `.../socket`, `.../tls`,
-`.../tty`, `.../signal`, `.../os_error`, `.../raw_fd`, `.../js_async`) is
-imported separately in `moon.pkg`, except `Queue`, `Semaphore`, and `Cond` which
-root `moonbitlang/core/async` re-exports via `pub using` alongside `Mutex`.
+**Subpackages.** Import each subpackage (`.../io`, `.../fs`, `.../process`,
+`.../stdio`, `.../http`, `.../websocket`, `.../socket`, `.../tls`, `.../tty`,
+`.../signal`, `.../os_error`, `.../raw_fd`, `.../js_async`) separately in
+`moon.pkg`. Root `moonbitlang/core/async` re-exports `Queue`, `Semaphore`,
+`Cond`, and `Mutex`; prelude re-exports `stdin`, `stdout`, and `stderr` (no
+`.../stdio` import needed for them).
 
 If an existing codebase still pins the legacy registry package
-`moonbitlang/async` (0.22.x), see `references/async-legacy.md` (its types are
-distinct from `core/async`).
+`moonbitlang/async` (0.22.x), see `async-legacy.md` (its types are distinct
+from `core/async`).
 
 ## Setup, `fn main`, and `async test`
 
-Import `moonbitlang/core/async` (required for async `fn main` and `async test`)
-plus the subpackages you use (no `moon.mod` dependency needed):
+Import only the async packages you directly reference (no `moon.mod` dependency
+needed):
 
 1. In `moon.mod`, set `preferred_target = "native"` (or `"wasm"`).
 2. In an executable's `moon.pkg`:
    ```
    import {
      "moonbitlang/core/async",
-     "moonbitlang/core/async/stdio",
    }
    supported_targets = "native"
    pkgtype(kind: "executable")
    ```
-3. In `main.mbt`, write `fn main` (MoonBit 1.0 infers `async` and `raise` effects on `main` from its body; `async fn main` is also accepted) and call async functions directly:
+   (Omit `"moonbitlang/core/async"` when `fn main` only calls subpackages such
+   as `@process` or prelude `stdout` — importing it unused warns `0029`.)
+3. In `main.mbt`, write `fn main` (MoonBit 1.0 infers `async` and `raise`
+   effects on `main` from its body) and call async functions directly:
    ```mbt nocheck
    ///|
    fn main {
      @async.with_task_group(group => {
        group.spawn_bg(() => {
          @async.sleep(50)
-         @stdio.stdout.text.write("A\n")
+         stdout.text.write("A\n")
        })
        group.spawn_bg(() => {
          @async.sleep(20)
-         @stdio.stdout.text.write("B\n")
+         stdout.text.write("B\n")
        })
      })
    }
    ```
 
-For `async test`, import `moonbitlang/core/async` (and any needed subpackages)
-under `import { ... } for "test"`. Async tests run in parallel by default —
-isolate ports, temp files, env vars, and global mutable state across tests. Run
-with `moon test --target native` unless `moon.mod` sets
-`preferred_target = "native"`.
+For `async test`, **always** import `"moonbitlang/core/async"` (plus any
+subpackages used) under `import { ... } for "test"` (required by the test
+harness; error 4037 if omitted). Run with `--target native` unless `moon.mod`
+sets `preferred_target = "native"`, and isolate ports/temp files across parallel
+tests.
 
 **Cooperative scheduling caveat.** Tasks only yield at suspension points (async
 IO, timers, `@async.pause()`). Long CPU loops without `@async.pause()` or
@@ -135,8 +138,7 @@ Cancellation is delivered as a sticky signal at suspension points. It runs
 task exits.
 
 - Reserve catch-all `catch { _ => () }` strictly for genuinely best-effort
-  probes or cleanup. Because `catch` never intercepts cancellation, remove any
-  legacy `@async.is_being_cancelled()` re-raise guard inside `catch`.
+  probes or cleanup (cancellation bypasses `catch` automatically).
 - Use `@async.is_being_cancelled()` only to break out of a retry loop whose body
   has a `catch`. To observe cancellation explicitly, use
   `@async.handle_cancellation(f)` (returns `None` on cancellation; the task

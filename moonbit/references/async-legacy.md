@@ -1,14 +1,7 @@
 # Migrating Legacy `moonbitlang/async` (0.22.x) to `moonbitlang/core/async`
 
 Load this reference **only** when maintaining or migrating a codebase that pins
-`"moonbitlang/async@0.22.x"` in `moon.mod`. For new async code, use
-`references/async.md`.
-
-## Inspecting pinned legacy interfaces
-
-Fetch the exact pinned version with `moon fetch moonbitlang/async@<version>` and
-inspect `.repos/moonbitlang/async/<version>/<subpkg>/pkg.generated.mbti` (see
-the "API Lookup Rule" in `SKILL.md`).
+`"moonbitlang/async@0.22.x"` in `moon.mod`. For new async code, use `async.md`.
 
 ## Incremental migration rules
 
@@ -22,13 +15,15 @@ scheduler so packages in one program can migrate incrementally.
   `OsError`, old `catch` arms matching `@os_error.OSError` keep compiling and
   silently stop matching (and snapshot output drops the `OSError("...")`
   wrapper). Grep dependents (tests included) before migrating.
-- **`Shared(x)` pipe ends are caller-owned**: when replacing raw pipe handles
-  with `Shared(x)`, close the child-side endpoint right after `spawn` (and on
-  spawn failure), or switch to `FeedFromParent` / `Collect`.
+- **Remove legacy `@async.is_being_cancelled()` re-raise guards inside `catch`**:
+  core async cancellation never enters `catch`.
+- **`Shared(x)` pipe ends are caller-owned**: close the child-side endpoint
+  right after `spawn` (and on spawn failure), or switch to `FeedFromParent` /
+  `Collect`.
 
 ## API mapping
 
-| Legacy `moonbitlang/async` (0.22.x) | `moonbitlang/core/async` (v1.0.0-rc1) |
+| Legacy `moonbitlang/async` (0.22.x) | `moonbitlang/core/async` (v1.0.0-rc2) |
 |---|---|
 | `moon.mod` dep `"moonbitlang/async@0.22.x"` | Built into core; import `"moonbitlang/core/async..."` in `moon.pkg` |
 | `with_task_group(async (TaskGroup[X]) -> X) -> X` | `with_task_group(async (TaskGroup) -> Unit) -> Unit` |

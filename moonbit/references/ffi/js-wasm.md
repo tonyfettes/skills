@@ -1,14 +1,8 @@
 # MoonBit JS / Wasm / Wasm-GC FFI Reference
 
-FFI for the non-C backends: `js`, `wasm` (linear memory), and `wasm-gc`. For the
-native C backend (`extern "c"`, C stubs, `moonbit.h`, ownership), see `c.md`.
-
-**Use this reference when**:
-- Binding JavaScript APIs with `extern "js"` or `#module`
-- Importing host functions or writing inline Wasm (`extern "wasm"`) for Wasm / Wasm-GC
-- Passing MoonBit closures to a JS or Wasm host
-- Exporting MoonBit functions to the host (`link` config in `moon.pkg`)
-- Binding host constants/flags with constant enums
+FFI for `js`, `wasm` (linear memory), and `wasm-gc` (`extern "js"`, `#module`,
+host imports, `extern "wasm"`, `#external` types, closures, and exports). For
+native C FFI, see `c.md`.
 
 ## Which backend FFI
 
@@ -106,9 +100,9 @@ extern "wasm" fn wasm_identity(d : Double) -> Double =
 
 ## Foreign types
 
-`#external type T` declares an opaque host value — `externref` on wasm/wasm-gc,
-`any` on js (and `void*` on C). MoonBit performs no GC/refcount operations on
-these values. The attribute goes on its own line before `type`:
+Annotating `type T` with `#external` on its own line directly above declares an
+opaque host value — `externref` on wasm/wasm-gc, `any` on js (and `void*` on C)
+with no GC/refcount tracking:
 
 ```mbt check
 ///|
@@ -134,7 +128,7 @@ across FFI; convert at the boundary.
 | `Float` | `number` | `f32` | `f32` |
 | `Double` | `number` | `f64` | `f64` |
 | constant `enum` | `number` | `i32` | `i32` |
-| `#external type T` | `any` | `externref` | `externref` |
+| `#external` on `type T` | `any` | `externref` | `externref` |
 | `FuncRef[T]` | `Function` | `funcref` | `funcref` |
 | `String` | `string` | unstable | `externref` iff JS String Builtin on |
 | `Bytes` / `FixedArray[Byte]` | `Uint8Array` | unstable | unstable |
@@ -196,64 +190,21 @@ Passing `Video` to an extern emits the literal `32` — no wrapper object.
 
 ## Exporting to the host
 
-For new foreign-library exports, declare `pkgtype(kind: "foreign_library")` in
-`moon.pkg` and annotate public, non-generic, non-method functions (with no
-optional parameters) using `#export_name("...")` (see `project-config.md` and
-`moon explain --attribute export_name`):
-
-```mbt nocheck
-///|
-#export_name("add")
-pub fn add_one(value : Int32) -> Int32 {
-  value + 1
-}
-```
-
-When export names must differ per backend or you need backend-specific linker
-flags, configure `options(link: { ... })` in `moon.pkg` (`"name:alias"` renames
-an export in legacy `"exports"` lists). Both forms only affect the package that
-declares them:
-
-```
-options(
-  link: {
-    "js": {
-      "exports": ["add", "fib:test"],
-      "format": "esm",       // esm (default) | cjs | iife
-    },
-    "wasm": {
-      "exports": ["add"],
-      // "import-memory": { "module": "env", "name": "memory" },
-      // "export-memory-name": "memory",
-      // also: "heap-start-address" (wasm linear only), "memory-limits", "shared-memory"
-    },
-    "wasm-gc": {
-      "exports": ["add"],
-      // "use-js-builtin-string": true,     // MoonBit String == JS string
-      // "imported-string-constants": "_",  // must match JS host config
-    },
-  },
-)
-```
-
-A `link` object with `exports` is enough to emit a library package. Output:
-a standalone `.js` file (js) or
-`.wasm` module (wasm/wasm-gc).
+Declare `pkgtype(kind: "foreign_library")` in `moon.pkg` and annotate exported
+public, non-generic, non-method functions with `#export_name("...")` (full
+rules and per-backend `options(link: { "js"|"wasm"|"wasm-gc": ... })` keys live
+in `project-config.md`). When using `link` `"exports"` lists for per-backend
+differences, `"name:alias"` renames an export; output is a standalone `.js`
+file (`js`) or `.wasm` module (`wasm`/`wasm-gc`).
 
 ## Lifetime
 
 - **js / wasm-gc**: host GC is reused — no manual reference counting.
-- **wasm** (linear): reference counted like the C backend. The owned calling
-  convention applies (`$moonbit.incref` / `$moonbit.decref`, plus `#borrow` /
-  `#owned` attributes); rules match `c-ownership.md`.
+- **wasm** (linear): reference counted like the C backend (`$moonbit.incref` /
+  `$moonbit.decref`, plus `#borrow` / `#owned`; see `c-ownership.md`).
 
 ## Additional notes
 
 - **Monomorphic externs only**: write one extern per concrete type (polymorphic externs are unsupported).
-- **Dead-code elimination**: externs and `pub` functions unreachable from `exports` (or `main`) are dropped from the output — list every host entry point in `exports`.
+- **Dead-code elimination**: externs and `pub` functions unreachable from exports (or `main`) are dropped — export every host entry point.
 - **Closed `FuncRef[T]`**: passing a capturing lambda where `FuncRef` is expected fails with error E4151; use a plain function type to allow captures.
-
-## See also
-
-- `c.md` — native C backend FFI (stubs, ownership, finalizers, ASan)
-- MoonBit docs: `language/ffi.md`, `toolchain/moon/package.md` (link options)

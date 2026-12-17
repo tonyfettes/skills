@@ -10,32 +10,12 @@ loop and use `moon ide rename` / `find-references` / `outline` for navigation
 
 Splitting `pkg_a` into `pkg_a` + `pkg_b` (extracting some symbols out):
 
-1. **Create `pkg_b`** with its own `moon.pkg`. Re-export the moved symbols from `pkg_a` temporarily:
-
-   ```mbt nocheck
-   // In pkg_b
-   pub using @pkg_a { incr, type Counter, trait Tickable }
-   ```
-
-   This makes `pkg_b.incr` resolve to the still-living `pkg_a.incr` so downstream code can switch one symbol at a time. `moon check` should pass before any caller migrates.
-
+1. **Create `pkg_b`** with its own `moon.pkg` and temporarily re-export the
+   moved symbols with `pub using @pkg_a { ... }` (see `project-config.md`).
+   Confirm `moon check` passes before migrating any caller.
 2. **Migrate callers** with `moon ide find-references <symbol>` and replace `@pkg_a.incr` → `@pkg_b.incr`.
-
-3. **Move the actual definitions** from `pkg_a` to `pkg_b`. Drop the `using` re-export in `pkg_b` once the move is complete.
-
-4. **Audit `pkg_a`'s `.mbti`** — symbols only kept public for `pkg_b` to re-export should be made private now that `pkg_b` owns them.
-
-5. **Audit `pkg_b`'s `.mbti`** — only the symbols downstream actually called need to be `pub`.
-
-### Acyclic dependencies
-
-Lower-level packages must not import higher-level ones. If the split would create a cycle, the boundary is wrong — re-think it before re-exporting.
-
-### `internal/` packages
-
-Put non-public helpers under `<pkg>/internal/...` and keep public concrete types
-owned by a public package — see "`internal/` packages" and "Type ownership" in
-`project-config.md`.
+3. **Move the actual definitions** from `pkg_a` to `pkg_b` and drop the temporary `using`.
+4. **Audit both `pkg.generated.mbti` files** — demote symbols that were only public for re-exporting or are no longer used externally.
 
 ## Evolving public APIs (migration shims)
 
@@ -104,26 +84,24 @@ fn take(count~ : Int) -> Int { ... }             //   take(3) still compiles, wa
 fn resize(size~ : Int) -> Int { ... }            //   resize(len=4) works; warns only if msg given
 ```
 
-Verified: the warnings surface as `deprecated`-class warnings at exactly the
-call sites that will break, so `moon check` output is the migration worklist.
-Omitting `msg` on the `alias` form makes the old label a silent, permanent
-alias — include `msg` when you intend to remove it.
+The warnings surface as `deprecated`-class warnings at the exact call sites that
+will break, so `moon check` output is the migration worklist. Omitting `msg` on
+the `alias` form makes the old label a silent, permanent alias — include `msg`
+when you intend to remove it.
 
-### Trait methods on the type: `extend` shims
+### Trait methods on the type (`extend`) and `#doc(hidden)`
 
-Derived traits and `pub impl`s dispatch through traits directly (see
-`derive.md`). Add `pub extend` only when exposing a deliberate dot-method API
-or keeping a `#deprecated` compatibility shim for downstream callers:
+Add `pub extend` only when deliberately exposing a dot-method API or keeping a
+compatibility shim (`#doc(hidden)` keeps a public declaration callable without
+showing it in generated docs):
 
 ```mbt nocheck
-pub extend Reverse with Eq::{equal}          // deliberately keep `x.equal(y)` as a method
+pub extend Reverse with Eq::{equal}          // deliberate dot-method API
 
 #deprecated("Use `!=` instead", skip_current_package=true)
 #doc(hidden)
-pub extend Reverse with Eq::{not_equal}      // keep compiling, warn downstream callers
+pub extend Reverse with Eq::{not_equal}      // compatibility shim, hidden from docs
 ```
-
-This is core's own migration pattern (`extends.mbt` files).
 
 ### Announcing visibility tightening: `#visibility`
 
@@ -155,7 +133,7 @@ implying removal the way `#deprecated` does. They differ in **scope**:
   packages in the same module, and downstream modules).
 - `#internal(category, "msg")` fires only at call sites in **other modules**
   (same-module callers stay silent — used by `moonbitlang/core` for
-  experimental stdlib APIs like `@v128`).
+  experimental stdlib APIs like `@simd`).
 
 ```mbt nocheck
 #alert(experimental, "parser API may change in 0.x")
@@ -167,136 +145,20 @@ pub fn low_level_op() -> Unit { ... }
 // external-module call sites warn: Warning (alert_experimental): ...
 ```
 
-Control per category via the package warn-list: warning name is
-`alert_<category>`, and `alert` addresses all categories (e.g.
-`warnings = "@alert-alert_unsafe"` in `moon.pkg` = all alerts fatal except
-`unsafe` disabled). Gotcha: `alert_unsafe` is **off by default** — an
-`#alert(unsafe, ...)` or `#internal(unsafe, ...)` is silent until the consumer
-opts in; pick another category if you need the warning visible out of the box.
+Control per category via the package `warnings` field (`alert_<category>`, or
+`alert` for all categories; pair with `--deny-warn` in CI to fail builds).
+Gotcha: `alert_unsafe` is **off by default** — an `#alert(unsafe, ...)` or
+`#internal(unsafe, ...)` stays silent until consumers enable `+alert_unsafe`;
+pick another category if you need the warning visible out of the box.
 
-## Coverage-driven gap filling
+## Refactoring checks
 
-After `moon test` is green, use `moon coverage analyze` (see `testing.md` "Code
-coverage" for flags, report formats, and `#coverage.skip`):
-
-1. Find the lowest-coverage file with `moon coverage analyze -- -f summary`.
-2. Inspect missed branches with `moon coverage analyze -- -f caret -F <file>`.
-3. Drive missing branches via black-box tests through the public API, keeping
-   implementation helpers private.
-
-## Style refactors that pay for themselves
-
-These tend to come up over and over; do them as part of the broader refactor, not as separate PRs.
-
-### Convert `match Some/None` to `unwrap_or` or `if is Some`
-
-Already covered in `language.md` ("Option idioms"). Use `unwrap_or` /
-`unwrap_or_else` for plain fallbacks, and `if x is Some(v) { ... } else { ... }`
-when transforming `Some(v)` with a fallback.
-
-### Pattern match directly instead of via small helpers
-
-```mbt nocheck
-// Before
-match arr.get(0) {
-  Some(v) => Iter::singleton(v)
-  None    => Iter::empty()
-}
-
-// After
-match arr {
-  [v, ..] => Iter::singleton(v)
-  []      => Iter::empty()
-}
-```
-
-Direct pattern matching over collections also works for `String` / `StringView`:
-
-```mbt nocheck
-match s {
-  ""              => ()
-  [.."let", ..r]  => handle_let(r)
-  _               => ()
-}
-```
-
-### Use `is` patterns inside `if` / `guard`
-
-Keeps branches concise without an extra `match`:
-
-```mbt nocheck
-match token {
-  Some(Ident([.."@", ..rest])) if process(rest) is Some(x) => handle_at(rest, x)
-  Some(Ident(name)) => handle_ident(name)
-  None              => ()
-}
-```
-
-### Replace C-style index loops with range loops
-
-```mbt nocheck
-// Before
-for i = 0; i < len; i = i + 1 { items.push(fill) }
-// After
-for i in 0..<len { items.push(fill) }
-// Or, when index is unused:
-for _ in 0..<len { items.push(fill) }
-```
-
-### Convert imperative state loops to functional `for`
-
-```mbt nocheck
-// Before
-let mut a = 1
-let mut b = 2
-for i = 0 {
-  if i >= n { break }
-  a = a + b
-  b = b + a
-  continue i + 1
-}
-
-// After (functional state in the loop header)
-for _ in 0..<n; a = 1, b = 2 {
-  continue b, a + b
-} nobreak {
-  a
-}
-```
-
-Once the state lives in the loop header, you can attach a `where { proof_invariant: ..., proof_reasoning: ... }` block when the algorithm warrants it (see `control-flow.md` "Loop invariants").
-
-## Review-driven readability rules
-
-When writing or addressing review feedback for MoonBit code, apply these
-readability checks across the touched file (alongside the API/type rules in
-`SKILL.md`, `types.md`, and `errors.md`):
-
-- Iterate with `for index, item in array` when you need both index and element.
-- Parse byte/char sequences with array/`BytesView`/`StringView` rest patterns
-  (`[Esc, b'[', ..body, final]`, `[..b"\x1b]", ..rest]`).
-- Keep helpers only when they enforce an invariant or name a real domain action;
-  inline single-expression wrappers and trivial constant/mutation helpers.
-- Prefer constructors with labelled/optional arguments (`T(bg~, label?)`) over
-  chained `.with_*` setters (`references/language.md`).
-- Accept `ArrayView`/`BytesView`/`StringView` parameters and document aliasing
-  instead of defensive cloning on hot paths.
-- Build strings with interpolation or a `StringBuilder`.
-- Match paired values once (`match (value, state) { (Some(v), None) => ... }`)
-  instead of repeating independent checks on the same pair; keep named locals or
-  direct branches when values have unrelated meanings (`references/types.md`).
-- Name packages after what they own and keep member names concise for qualified
-  calls (e.g. `@terminal.open`).
-- Write comments only for invariants and constraints the code cannot show (add
-  short boundary notes or compact ASCII diagrams for tricky state-machine/index
-  logic); write tests for user-visible behavior and edge cases.
-- Centralize repeated policies (normalization, filtering, width/limit
-  computation, splitting rules) in the narrowest owning package.
-- Default to black-box tests through public APIs; reserve white-box tests for
-  private state or internal invariants.
-
-## When to stop
-
-- A `pkg.generated.mbti` diff that grows during a refactor is a signal: re-check whether you accidentally widened the API.
-- Local cleanups (renaming, pattern matching) before the high-level structure is sound is wasted effort. Settle the package boundary first, then tighten files.
-- Aim: ≤ 10k lines per package, ≤ 2k lines per file, ≤ 200 lines per function. These are guides, not rules — break them deliberately.
+- **Match paired values once** (`match (value, state) { (Some(v), None) => ... }`)
+  instead of repeating independent checks on the same pair; keep direct branches
+  when values have unrelated meanings.
+- **Prefer constructors with labelled/optional arguments** (`T(bg~, label?)`)
+  over building an object and mutating it with chained setters.
+- **Watch `pkg.generated.mbti` diffs**: a growing `.mbti` during a refactor
+  signals an accidental API widening; settle package boundaries first, then
+  tighten files and drive uncovered branches via `moon coverage analyze`
+  (`testing.md`).

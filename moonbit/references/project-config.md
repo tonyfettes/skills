@@ -8,40 +8,15 @@ Day-to-day `moon` commands and the dev/test workflow are in `toolchain.md`.
 
 ## Package management
 
-### Adding dependencies
-
 ```sh
-moon add moonbitlang/x        # latest version
-moon add moonbitlang/x@0.4.6  # specific version
-```
-
-### Updating dependencies
-
-```sh
-moon update                   # update package index
-```
-
-### Finding packages
-
-```sh
-moon search <keyword> [--json]           # registry search (modules + package summaries)
-moon view user/module[@version]          # registry metadata; --versions lists every release
-moon view <username>                     # a user's published modules
-```
-
-`moon view --versions` also shows registry deprecations; a deprecated
-dependency prints a warning on resolution (e.g. `tonyfettes/platform` →
-"Use @async.platform instead").
-
-### Browsing third-party source (`moon fetch`)
-
-`moon fetch <author>/<module>[@<version>]` downloads a package's source into
-`.repos/<author>/<module>/<version>/` for offline reading (examples, internals,
-generated `.mbti`). It does NOT add the package to `moon.mod` — use `moon add`
-for that. Add `.repos/` to `.gitignore`.
-
-```sh
-moon fetch moonbitlang/async@0.22.5
+moon add moonbitlang/x[@0.4.6]       # add latest or pinned version
+moon remove moonbitlang/x            # remove dependency
+moon update                          # refresh registry index
+moon search <keyword> [--json]       # search registry modules/packages
+moon view user/module[@version]      # metadata (--versions lists releases & deprecations)
+moon view <username>                 # user's published modules
+moon tree [--package] [--json]       # inspect resolved dependency graph
+moon fetch <owner>/<mod>[@<ver>]     # download source to .repos/ without adding to moon.mod
 ```
 
 ## `moon.mod` (module metadata)
@@ -56,23 +31,22 @@ keywords = []
 description = "..."
 preferred_target = "native"   # optional: default backend when none is specified
 source = "src"                # optional: default is "."
-private = true                # optional: `moon publish` refuses the module
+private = true                # optional: requests restricted visibility on `moon publish`
 
 import {
   "moonbitlang/x@0.4.6",
 }
 ```
 
-Manage the `import` block with `moon add` / `moon remove` (and `moon fmt` to
-normalize `source = "src"` and migrate any legacy JSON manifests to
-`moon.mod`/`moon.pkg`). Set `preferred_target = "native"` for FFI/native
-modules so `moon build`/`moon test`/`moon run` default to native.
+Manage `import` with `moon add` / `moon remove` (and `moon fmt` to normalize
+manifests). Set `preferred_target = "native"` for FFI/native modules so
+`moon build`/`test`/`run` default to native.
 
 ## `moon.work` (workspace manifest)
 
 A `moon.work` file at the repository root manages **multiple modules** in one
-repo (each member still has its own `moon.mod`). Most single-module projects do
-not need one. The manifest is just a list of member module directories:
+repo (each member keeps its own `moon.mod`). Local path dependencies are **not**
+accepted in `moon.mod` `import` — use `moon.work` for local multi-module graphs:
 
 ```
 members = [
@@ -81,25 +55,18 @@ members = [
 ]
 ```
 
-Manage it with `moon work` rather than hand-editing:
+Manage it with `moon work`:
 
-- `moon work init mod_a mod_b` — create `moon.work` registering the given modules.
-- `moon work use mod_c` — add another module to an existing workspace.
-- `moon work sync` — align workspace member versions, updating member `moon.mod`
-  files when cross-member dependency versions drift.
+- `moon work init mod_a mod_b` — create `moon.work`
+- `moon work use mod_c` — add a member
+- `moon work sync` — align cross-member versions in member `moon.mod` files
 
-Once `moon.work` exists, run module-spanning commands at the workspace root —
-`moon check --target all`, `moon test`, `moon info`, `moon clean`. Commands that
-target a single module (e.g. `moon publish`) must run inside that member, e.g.
-`moon -C mod_a publish`.
+Rules and caveats:
 
-**Mixed-target workspaces** (e.g. a js client + native server): bare
-`moon check/test/build` defaults to `wasm`, so pass `--target js|native`
-explicitly and run both targets for shared packages. In multi-target packages,
-refresh interfaces with bare `moon info` (default target, without `--target`)
-so `pkg.generated.mbti` preserves the full surface, and revert any
-target-specialized `.mbti` diffs. Note that `moon check --target all` covers
-backends on the current OS, not other operating systems' `#cfg` branches.
+- Run workspace-wide commands at the root (`moon check --target all`, `moon test`, `moon info`, `moon clean`), and single-module commands inside the member (`moon -C mod_a publish`).
+- A `moon.work` colocated in the same directory as a `moon.mod` takes precedence over that `moon.mod` and warns unless `"."` is listed in `members`.
+- Override workspace discovery with `MOON_WORK=off` or `MOON_WORK=<path>`.
+- **Mixed-target workspaces**: pass `--target js|native` explicitly for target-specific checks/tests. `moon info` always writes `pkg.generated.mbti` from each package's canonical backend (`moon info --target <backend>` only diffs without overwriting `.mbti`). `moon check --target all` covers backends on the current OS, not other OSes' `#cfg` branches.
 
 ## `moon.pkg` (package configuration)
 
@@ -146,17 +113,20 @@ dependency-path error. Omitting the field means all backends. For
 backend-specific **main** packages, `supported_targets` must accompany
 file-level `targets` — see the pitfall in "Conditional compilation".
 
-Other top-level declarations (`moon fmt` moves the old `options(...)`
-spellings to these):
+Other top-level declarations:
 
 - `formatter(ignore: [ "generated.mbt" ])` — files `moon fmt` skips (pre-build outputs are skipped automatically)
-- `max_concurrent_tests = 2` — cap parallel tests in this package (shared ports/temp files); `moon test` runs test executables in parallel by default
+- `max_concurrent_tests = 2` — cap parallel test executables in this package
 - `regex_backend = "table"` — `auto` / `block` / `table` / `runtime`
+- `proof_enabled = true` — include this package in `moon prove` (`proof.md`)
 - `virtual(...)` — see "Virtual packages" below
 
 Settings without a direct form stay in `options(...)` (object keys inside
 `{ }` must be quoted strings — unquoted keys are a parse error): `targets`,
-`link`, `"native-stub"`, `overrides`, `"bin-name"`, `"bin-target"`.
+`link`, `"native-stub"`, `overrides`, `"bin-name"`, `"bin-target"`,
+`experimental: true` (mark this package experimental), and
+`"allow-experimental-packages": ["moonbitlang/core/simd"]` (or `true` to
+acknowledge importing experimental packages without manifest warnings).
 
 Packages are per directory. Directories without a `moon.pkg` are not recognized as packages.
 
@@ -209,7 +179,9 @@ Now downstream callers can write `@pkg_b.incr(...)` and it resolves to `@pkg_a.i
 - **Split a package gradually** — re-export from the new package, migrate callers one at a time, then move the actual definitions later (see `refactoring.md`).
 - **Provide a curated facade** — collect symbols from several public packages into one public-facing one.
 
-Without `pub`, the `using` form just brings names into local scope (no re-export). Don't conflate with the `import { ... }` block in `moon.pkg` — that adds a dependency edge, while `using` operates on already-imported packages.
+Without `pub`, `using` brings names into local scope without re-exporting.
+`import { ... }` in `moon.pkg` adds a package dependency, while `using` in
+`.mbt` re-exports or aliases symbols from an already-imported package.
 
 ### `internal/` packages
 
@@ -233,33 +205,20 @@ When translating internal helper results into public types, enforcing public def
 
 ## Standard library (`moonbitlang/core`)
 
-`moonbitlang/core` is always available without a `moon.mod` dependency, while
-ordinary core packages (`@utf8`, `@json`, `@argparse`, `@test`, `@bench`)
-require explicit `moon.pkg` imports (note: `#derive(FromJson)` counts as using
-`@json`; prelude names like `Buffer()` need no import — see warnings `0071` and
-`0029` under "Warning control" below).
-
-## Creating packages
-
-To add `fib` under the module root:
-1. Create directory `./fib/`
-2. Add `./fib/moon.pkg`
-3. Add `.mbt` files with your code
-4. Import in dependent packages:
-   ```
-   import {
-     "username/hello/fib",
-   }
-   ```
-
-## Async IO
-
-Moved to `async.md` — runtime setup (`moon.mod`/`moon.pkg` for
-`moonbitlang/core/async`), `with_task_group` structured concurrency, spawn closure
-syntax, `async test` configuration, cancellation-safe cleanup, and pipeline
-backpressure.
+`moonbitlang/core` needs no `moon.mod` dependency. Prelude items (`assert_eq`,
+`assert_not_eq`, `inspect`, `debug_inspect`, `json_inspect`, `println`,
+`eprintln`, `stdin`, `stdout`, `stderr`, `Buffer`, `StringBuilder`, `Array`,
+`Map`, `Set`, `Ref`, `Json`, `Repr`, `Lazy`, `Regex`, `BytesRegex`, `Lexbuf`,
+`StringScanner`, `BytesScanner`) need no `moon.pkg` import (importing their
+home package without referencing `@pkg` warns `unused_package`, 0029).
+Non-prelude core packages (`@utf8`, `@json`, `@argparse`, `@env`, `@path`,
+`@test`, `@bench`, `@queue`, `@deque`, `@sorted_map`, `@simd`, etc.) require
+explicit `moon.pkg` imports (warning 0071). Deriving `FromJson` or `Debug`
+alone needs no `moon.pkg` import.
 
 ## Conditional compilation
+
+### File-level `targets` (in `moon.pkg`)
 
 Gate individual `.mbt` files to backends/modes. `targets` goes inside
 `options(...)`:
@@ -292,6 +251,39 @@ package" — main.mbt is skipped but the package is still an executable. Add
 (explicitly checking that package path with `--target native` then errors with
 "does not support target backend", which is the expected semantics).
 
+### Declaration and import `#cfg(...)`
+
+Gate individual declarations with `#cfg(...)` on its own line directly above
+the item. Supported predicates: `true`, `false`, `target="wasm"|"wasm-gc"|"js"|"native"`,
+`platform="windows"|"macos"|"linux"`, and combinators `not(...)`, `all(...)`, `any(...)`:
+
+```mbt nocheck
+#cfg(platform="windows")
+fn host_kind() -> String { "native-windows" }
+
+#cfg(all(target="native", not(platform="windows")))
+fn host_kind() -> String { "native-unix" }
+
+#cfg(not(target="native"))
+fn host_kind() -> String { "non-native" }
+```
+
+**Silent trap:** `platform="..."` implies `target="native"` (so
+`platform="windows"` equals `all(target="native", platform="windows")`).
+Under negation, `not(platform="windows")` matches **every non-native target
+too** — write `all(target="native", not(platform="windows"))` for native
+non-Windows.
+
+In `moon.pkg`, prefix an `import` block with `#cfg(...)` (`target` predicates
+only, not `platform`) to avoid `unused_package` warnings on other targets:
+
+```
+#cfg(any(target="native", target="wasm"))
+import {
+  "moonbitlang/core/async/fs",
+}
+```
+
 ### Single-module fullstack layout
 
 One module can host `frontend/` (`supported_targets = "js"`), `backend/`
@@ -307,7 +299,7 @@ matrix with `moon check --deny-warn --target all` and `moon test --target all`.
 Prefer `#export_name("...")` on functions in a `pkgtype(kind: "foreign_library")`
 package over backend-specific `exports` lists in `options(link: ...)`:
 
-```moonbit
+```
 // moon.pkg
 pkgtype(kind: "foreign_library")
 ```
@@ -390,39 +382,32 @@ options(
 
 ## Warning control
 
-In `moon.mod` / `moon.pkg`, use the top-level `warnings` field.
+In `moon.mod` / `moon.pkg`, use the top-level `warnings` field, or scope to a
+single top-level declaration with `#warnings("-unused_value")`:
 
 ```
 warnings = "+unnecessary_annotation"  // enable warning 73
 warnings = "+73"                      // equivalent
-warnings = "@deprecated"              // promote a warning to a fatal error
-warnings = "@alert-alert_unsafe"      // all alerts fatal, except category `unsafe`
+warnings = "-alert_unsafe"            // disable a specific alert category
 ```
 
-Prefixes: `+` enable, `@` enable as error, `-` disable (keep warnings fixed at
-their source rather than disabling them). For `#alert` / `#internal` /
+Prefixes: `+` enable, `-` disable (prefer fixing warnings at their source and
+using `--deny-warn` in CI to fail builds). For `#alert` / `#internal` /
 `#visibility` alert categories (`alert_<category>`), see `refactoring.md`.
 
-Use the same values on the command line with `--warn-list`:
-
-```sh
-moon check --warn-list +unnecessary_annotation
-moon check --warn-list +73
-```
-
 Common warning numbers (current defaults):
-- `1` — unused function/value
-- `2` — unused variable
+- `1` — unused function/value; `2` — unused variable
 - `11` / `partial_match` — partial pattern matching (**error** by default)
 - `12` — unreachable code
 - `25` / `test_unqualified_package` — blackbox test uses an implicitly imported name; write `@pkg.name`
-- `29` / `unused_package` — unused import, now including unused explicit `moonbitlang/core/*` imports
+- `29` / `unused_package` — unused import (including unused explicit `moonbitlang/core/*` imports)
 - `71` / `core_package_not_imported` — core package used without an explicit `import`
 - `73` / `unnecessary_annotation` — redundant annotations and over-qualified constructors (off by default)
 - `82` / `ambiguous_braces` — bare `{}` (empty map / block / struct / JSON); write `Map([])`, `{ () }`, `T::{}`, or `Json::empty_object()`
+- `99` / `pending_deprecated` — upcoming deprecations (enabled by default in `moon fix`)
+- `100` / `mixed_multiline_string`, `101` / `unsafe_operation` — opt-in checks (off by default)
 
-Run `moon explain --diagnostic` to see all available warnings (mnemonic, id,
-and default state), and `moon explain --attribute` to list supported attributes.
+Run `moon explain --diagnostic` for the full list.
 
 ## Pre-build commands (`rule` / `dev_build`)
 
@@ -490,8 +475,7 @@ options(
 
 ### Inputs (environment variables)
 
-Read inputs from `MOON_*` environment variables (legacy `stdin` JSON is
-deprecated):
+Read build inputs from the `MOON_*` environment variables:
 
 | Variable | Value |
 |---|---|
@@ -596,9 +580,3 @@ options(
   },
 )
 ```
-
-## More
-
-- `toolchain.md` — `moon` commands, build artifacts, pre-commit checklist, `.mbtx` scripts
-- `publishing.md` — publishing to mooncakes.io and advanced dependency tooling
-- `refactoring.md` — package splits via `pub using`, API evolution shims

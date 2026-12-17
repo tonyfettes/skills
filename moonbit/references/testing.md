@@ -20,10 +20,11 @@ the diff before committing.
 | `@test.Test::snapshot(filename=...)` | Full multi-line or pipeline output saved to `__snapshot__/<filename>` |
 
 - **Inspect whole values**: prefer snapshotting the entire return value when compact (derive `Debug` and/or `ToJson`, or implement `Show`, accordingly).
-- **Black-box by default**: call public APIs qualified with `@pkg.fn` (warning `test_unqualified_package`, 0025). Reserve `*_wbtest.mbt` for private invariants.
+- **Black-box by default**: call public APIs qualified with `@pkg.fn` (warning `test_unqualified_package`, 0025). Reserve `*_wbtest.mbt` for private invariants. For executable packages (`pkgtype(kind: "executable")`), keep logic in a library package and test it there — black-box `*_test.mbt` files in executable packages warn and are being retired.
 - **Grouping**: combine related checks in one `test "..." { ... }` block for speed and clarity.
 - **Panics**: name tests with prefix `test "panic ..." { ... }` and wrap any non-`Unit` return value with `ignore(...)`.
-- **Comparing two computed values**: use `@debug.assert_eq`; reserve `inspect`/`debug_inspect` `content=` for literal snapshots.
+- **Comparing two computed values**: use prelude `assert_eq` / `assert_not_eq` (`Eq + Debug` bound, no import needed); reserve `inspect`/`debug_inspect` `content=` for literal snapshots.
+- **CLI integration tests**: use `moon testcli <check|test|update>` (`mooncram` Markdown fences) to verify executable stdout/stderr and exit codes.
 
 ## Skipping a test: `#skip`
 
@@ -91,10 +92,8 @@ Gotchas:
 
 - All `mbt check` blocks in one file share a scope — a `fn` in one block is
   visible to a `test` in a later block.
-- Plain `mbt` blocks were **not actually type-checked** by this toolchain
-  version despite the documented semantics (a type error inside passed
-  `moon check`/`moon test` silently). Put anything you want verified in
-  `mbt check`.
+- Put every verified snippet in `mbt check` (plain `mbt` fences are not
+  type-checked).
 
 Standalone files can declare YAML front matter for imports and target:
 
@@ -110,9 +109,8 @@ moonbit:
 ---
 ```
 
-Use `moonbit.import` to name importable packages explicitly (third-party entries
-take the form `username/module@version/package`). Prefer explicit `import` over
-bare `moonbit.deps` (which triggers legacy whole-module import warnings).
+Declare required packages explicitly under `moonbit.import` (third-party entries
+take the form `username/module@version/package`).
 
 ## Full-output snapshots with `@test.Test::snapshot`
 
@@ -190,43 +188,24 @@ raw random inputs).
 
 ### Shrinking recursive types
 
-The **derived** `Shrink` only shrinks one field **in place** (same
-constructor, smaller field). It never replaces a node by one of its
-sub-terms, so a tree's depth never decreases and a deep random
-counterexample stays deep. For recursive types, hand-write a shrinker that
-offers both:
+The **derived** `@quickcheck.Shrink` only shrinks fields **in place** (same
+constructor, smaller field) and never replaces a node with a sub-term. For
+recursive types, hand-write a shrinker that offers both sub-terms and in-place
+child shrinks (and shrink related pairs in lockstep):
 
 ```mbt nocheck
-///|
 fn shrink_tree(tree : Tree) -> Array[Tree] {
   match tree {
     Leaf(n) => if n > 0 { [Leaf(0)] } else { [] }
     Node(l, r) => {
-      let smaller = [l, r] // replace the node by a sub-tree
-      for s in shrink_tree(l) {
-        smaller.push(Node(s, r)) // or shrink one child in place
-      }
-      for s in shrink_tree(r) {
-        smaller.push(Node(l, s))
-      }
+      let smaller = [l, r]
+      for s in shrink_tree(l) { smaller.push(Node(s, r)) }
+      for s in shrink_tree(r) { smaller.push(Node(l, s)) }
       smaller
     }
   }
 }
 ```
-
-Keep the in-place candidates even though they look redundant: a failure that
-depends on context (e.g. a variable and the binder above it) is lost if
-shrinking can only jump to sub-terms. When the input is a pair built to be
-related (e.g. a term and a transformed copy), shrink both sides **in
-lockstep** so the relation survives.
-
-### Check the property can fail
-
-Random inputs rarely hit the interesting near-misses (two terms that differ
-only in one detail). After writing a property, plant a bug in the code under
-test and confirm some property fails; if none does, add a generator that
-produces near-misses on purpose. Restore the code afterwards.
 
 ## Error handling in tests
 

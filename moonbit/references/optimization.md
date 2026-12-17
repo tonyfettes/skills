@@ -1,12 +1,8 @@
 # Optimizing MoonBit hot paths (native backend)
 
-Use `@bench.T`, the native profiler and generated code to distinguish allocation,
-reference counting, indirect calls and algorithmic work. For array capacity and
-scratch buffers see `collections.md`. For element layout see `valtype.md`.
-
-A `mut` field prevents `#valtype`. For a small counter or cursor, try keeping the
-changing scalar in a local and returning the updated value. A tuple returned
-on every step can introduce a box of its own, so check the caller too.
+Use `@bench.T`, the native profiler, and generated code to distinguish
+allocation, reference counting, indirect calls, and algorithmic work. For array
+capacity see `collections.md`; for `#valtype` element layout see `valtype.md`.
 
 ## Golden rule: read the generated C, then the assembly
 
@@ -20,7 +16,7 @@ workflow:
    **whitebox test** (white-box tests link the whole package in):
    ```sh
    moon test -p <pkg> --target native --release --build-only
-   # → _build/native/release/test/<module>/<pkg>/<pkg>.whitebox_test.c
+   # → _build/native/release/test/<pkg>/<pkg>.whitebox_test.c
    ```
    A benchmark/main build emits C under
    `_build/native/release/build/<...>/<name>.c` — prefer this when you want
@@ -52,11 +48,7 @@ workflow:
    If a helper has been inlined, inspect its caller. Follow the branches
    taken by the measured input. A slow path can allocate in the same function.
 
-## Measure first; the bottleneck is usually not what you're staring at
-
-Always back performance claims with a benchmark or profile run — propose the
-measurement first, then conclude (in review comments and design discussions as
-well as committed optimizations).
+## Benchmarking & profiling
 
 ### Benchmarking with `@bench.T`
 
@@ -89,8 +81,7 @@ test (b : @bench.T) {
 ```
 
 **`b.keep(...)` is mandatory for pure functions** — without it, the optimizer
-drops the call. `b.keep` is a method on `@bench.T`; there is no free-standing
-`keep` function.
+drops the call; invoke it as the method `b.keep(...)` on `@bench.T`.
 
 **Batch comparison** — multiple `b.bench` calls in one test block compare
 implementations side-by-side:
@@ -142,38 +133,21 @@ let elapsed_us = @bench.monotonic_clock_end(start)
 
 ```sh
 moon run ./bench/<name> --release --target native --profile
+moon test -p <pkg> --release --target native --profile   # profile tests directly
 ```
 
 Read **"Top self time"** and especially **"Runtime leaf costs attributed to
 MoonBit callers"** — the latter pins `moonbit_incref/decref_inlined` samples
-onto the MoonBit function whose machine code contains them (incref/decref
-inline into the caller, so a `callee <- moonbit_decref_inlined` line means
-the cost lives in `callee`'s body, often from a *different* source function
-that clang inlined into it).
-
-Decode any raw mangled `_M0...` profile frame with `moon tool demangle` (see
-step 2 of the "Golden rule" above).
-
-### Before/after methodology
-
-Build the baseline and candidate separately with the same flags and entry
-point. Check outputs first, then alternate the binaries over several runs.
-Include representative traffic and inputs that exercise the suspected slow
-path. For a scanner, hold byte length fixed and compare many short spans with
-one long run. Record how often the optimized path was taken.
-
-For an allocation claim, define the measured interval. Separate initialization,
-input conversion, output storage and scratch space. Count allocation requests
-and requested bytes for both new inputs and warm cache hits. If instrumenting
-native allocation, cover both inlined allocations in generated C and helpers
-in the runtime. Time an uninstrumented build separately. Reusing memory may
-remove every allocation while leaving most comparisons and data movement intact.
+onto the MoonBit function whose machine code contains them (often from a
+callee clang inlined). Decode mangled `_M0...` frames with `moon tool demangle`.
+Build baseline and candidate with identical flags and alternate runs back-to-back
+to control for machine load; measure allocation requests separately from timing
+on uninstrumented builds.
 
 ## Pitfall 1 — refcount traffic on the per-element hot path
 
-ARC (incref/decref) was the single biggest cost in a terminal print path
-(~21% of self time), an order above any arithmetic. Two recurring causes,
-both fixable from source with no API change:
+Two recurring causes of ARC (`incref`/`decref`) traffic on hot loops, both
+fixable from source with no API change:
 
 **(a) A heap value held live across a call between an indexed load and its
 store.** Passing a call like `self.table.intern(x)` directly inside an indexed
@@ -187,8 +161,6 @@ let id = self.table.intern(x)
 let v = make(..., id, ...)
 self.cells[r][c] = v   // load → store, nothing between → no incref/decref
 ```
-This removed all 6 per-cell refcount ops in one case (the row-array *and* the
-table increfs both vanished once the liveness window closed).
 
 **(b) Calling a method that only fast-returns for the common argument.**
 `table.intern(None)` that immediately returns a sentinel still costs a call +
@@ -197,8 +169,22 @@ an incref/decref of the table receiver. Guard the common case out:
 let id = if x is Some(_) { self.table.intern(x) } else { sentinel_id }
 ```
 
-Always confirm in the C that the `moonbit_incref`/`moonbit_decref` lines are
-gone for the common path.
+Confirm in generated C that `moonbit_incref`/`moonbit_decref` disappeared on
+the common path.
+
+### `#unsafe_cycle_free` (native ARC cycle analysis)
+
+Annotating a `struct`, `enum`, or newtype with `#unsafe_cycle_free` asserts to
+the compiler that values of that type never participate in a reference cycle
+(skipping cycle-collection overhead on mutable graphs you prove acyclic). The
+compiler trusts this unchecked:
+
+```mbt nocheck
+#unsafe_cycle_free
+pub(all) struct TreeNode {
+  mut parent : TreeNode?
+}
+```
 
 ## Pitfall 2 — comparisons in a classifier can hide a call
 
@@ -266,20 +252,12 @@ visible in profiler stacks. Either way, verify the outcome in the generated C
 
 ## Pitfall 4 — split functions re-derive and re-check what a sibling knows
 
-When a per-element operation is spread across functions (e.g. `read old →
-write → update flags`), each non-inlined function independently re-loads the
-container, re-checks bounds, and recomputes values a sibling already had. In
-one case the cell slot was bounds-checked and dereferenced **three times**
-per element, and the flag-update re-read the word just written to recompute
-bits that the writer already knew (`has_grapheme` always false on that path,
-`has_styled = style_id != default`, `has_hyperlink = has_link`).
-
-Fix by **fusing** the hot path into one private function that loads the
-container once and threads the known values instead of re-reading. Keep the
-original standalone functions for their other callers (don't change a `pub`
-signature with many call sites; add a private fused variant). This removed a
-full re-read + recompute per element (~7% end-to-end) on top of the
-mechanical wins above.
+When a per-element operation is spread across non-inlined helpers (e.g.
+`read old → write → update flags`), each helper independently re-loads the
+container, re-checks bounds, and recomputes values a sibling already knew.
+Fuse the hot path into one private function that loads the container once and
+threads known values while keeping the standalone public functions for other
+callers.
 
 ## Pitfall 5 — a callback captures a mutable accumulator
 
@@ -332,51 +310,30 @@ test "count and emit agree" {
 }
 ```
 
-## SIMD with `V128` (experimental)
+## SIMD with `V128` (`moonbitlang/core/simd`, experimental)
 
-`moonbitlang/core/v128` exposes the built-in 128-bit vector type `V128` with
+`moonbitlang/core/simd` exposes the built-in 128-bit vector type `V128` with
 ~265 free functions mirroring the wasm SIMD128 opcode set 1:1: lane families
 `i8x16` / `i16x8` / `i32x4` / `i64x2` / `f32x4` / `f64x2` with
 `*_const` / `*_splat` / `*_extract_lane` / `*_replace_lane`, integer/float
 arithmetic, compares, shifts, extends, and `v128_load*` ops over
-`FixedArray[Byte] + offset`. Import `"moonbitlang/core/v128"` and call the free
-functions directly — `@v128.i8x16_add(a, b)`, `@v128.i64x2_const(lo, hi)`.
+`FixedArray[Byte] + offset`. Import `"moonbitlang/core/simd"` and call the free
+functions directly — `@simd.i8x16_add(a, b)`, `@simd.i64x2_const(lo, hi)`.
 
 Caveats:
 
-- **Experimental**: every op is `#internal(experimental, "subject to breaking
-  change without notice")` — expect alerts when calling it from application
-  code, and expect the API to move.
+- **Experimental**: `core/simd` is marked `experimental: true` — acknowledge it
+  in the importing `moon.pkg` with
+  `options("allow-experimental-packages": ["moonbitlang/core/simd"])` (each op
+  also carries `#internal(experimental, ...)`).
 - **Hidden from `.mbti`**: ops are `#doc(hidden)`, so `pkg.generated.mbti`
-  shows only the `V128` trait impls. To see the current op list, read the
-  source under `${MOON_HOME}/lib/core/v128/` (`simd_*.mbt`) — do not conclude
-  "no API" from the interface file.
-- Ops carry `#intrinsic("%v128...")` fast paths with portable MoonBit fallback
-  bodies, so code compiles on all backends and is accelerated where the
-  backend supports the intrinsic. Benchmark before/after as with any other
-  hot-path change.
+  shows only `V128` trait impls. Read `${MOON_HOME}/lib/core/simd/simd_*.mbt`
+  for the full op list.
+- Ops carry `#intrinsic("%v128...")` fast paths with portable MoonBit fallbacks
+  so code compiles on all backends; benchmark before/after.
 
 ## What to leave to the compiler
 
-- **Keep readable `if cond { x |= bit }`**: clang already lowers these to
-  `csel`/`orr` at `-O2` (verified in arm64 asm), so branchless bit-twiddling
-  only hurts readability.
-- **Keep predictable guards around cold paths**: a bounds-check panic or guard
-  around a rare full rescan is predicted not-taken and ≈free.
-- **Keep safe bounds-checked indexing**: a repeated bounds check on the same
-  index is one well-predicted compare; keep safe indexing over `unsafe` unless
-  profiling proves otherwise.
-
-## Checklist
-
-- [ ] Profiled; identified the real hot function (and any `<- decref/incref`
-      leaf cost attributed to it).
-- [ ] Read the generated C for that function; refcount ops and polymorphic
-      `Eq` calls accounted for.
-- [ ] Checked whether hot variant tests lower to simple tag comparisons.
-- [ ] No heap value held live across a call between an indexed load and store.
-- [ ] Common-case fast paths guard out fast-returning calls.
-- [ ] Hot cross-package leaves are single branchless expressions.
-- [ ] Checked captured locals, closure construction and indirect calls separately.
-- [ ] Repeated before/after timings and measured allocations separately where relevant.
-- [ ] `moon fmt` + `moon info`; intended `.mbti` change only.
+Keep readable `if cond { x |= bit }` (clang lowers to `csel`/`orr` at `-O2`),
+predictable cold-path guards, and safe bounds-checked indexing unless profiling
+and generated asm prove otherwise.

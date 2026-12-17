@@ -1,46 +1,33 @@
-# MoonBit Collections
+# MoonBit Collections, Bytes & Views
 
 The Array family (`Array`/`FixedArray`/`ReadOnlyArray` + `ArrayView`/`MutArrayView`),
-`Map`, view types, spread `..x`, and `Iter[T]`/`Iter2` iterators. Split out of the
-former `strings-data.md` — array/`Map` patterns are in `pattern-matching.md`,
-`String` and regex are in `strings-regex.md`, `Bytes` in `bytes.md`,
-primitives in `language.md`.
+`Bytes` & `Buffer()`, `Map`, `SortedMap`/`SortedSet`, spread `..x`, list
+comprehensions, slicing modes, and `Iter[T]`/`Iter2` iterators.
 
 ## Array (resizable), FixedArray, ReadOnlyArray, ArrayView
 
 ```mbt check
 ///|
 test "array literals" {
-  let a0 : Array[Int] = [1, 2, 3]           // resizable
+  let a0 : Array[Int] = [1, 2, 3]           // resizable; preallocate with Array(capacity=n)
   let a1 : FixedArray[Int] = [1, 2, 3]      // fixed size
   let a2 : ReadOnlyArray[Int] = [1, 2, 3]
   let a3 : ArrayView[Int] = [1, 2, 3]
 }
 ```
 
-### Choose capacity and element layout separately
+### Capacity, element layout, and clearing
 
-- For a table with a known length, use `FixedArray::makei(n, i => ...)` or
-  fill a `FixedArray` by index. Keep `Array(capacity=estimate)` for a growing
-  result whose final length depends on the input.
-- For a reusable heap or work queue with a proven bound, try a `FixedArray`
-  plus a local logical length. Reset the length for each run and read only
-  initialized slots. If elements hold references, unused slots can keep
-  objects alive. Clear them when retention matters.
-- Switching containers alone can leave a box per tuple or record. See
-  `valtype.md` for checking the element layout on native.
-
-**Include stale entries in the bound.** Consider a heap of adjacent pairs
-among `n >= 1` items. It starts with at most `n - 1` entries. Each merge
-removes one item, pops a pair and pushes at most two new pairs. A stale pop
-pushes nothing. That gives at most `n - 1` net additions and a safe capacity
-of `2 * (n - 1)`. Capacity `n` can overflow while stale pairs are queued.
-
-For common sizes, reuse a bounded scratch buffer owned by the caller. Give
-overlapping calls separate buffers. For rare large inputs, consider temporary
-storage sized to the initial demand and grow only when needed. Test the
-capacity boundary, a case that forces growth, and a small call immediately
-after a large one. Compare allocated bytes as well as call counts.
+- For a table with a known length, use `FixedArray::makei(n, i => ...)` or fill
+  a `FixedArray` by index. Use `Array(capacity=estimate)` for growing results.
+- For a reusable scratch buffer with a proven upper bound, use a `FixedArray`
+  plus a logical length; clear unused slots if elements hold references.
+- **`Array::clear()` / `Deque::clear()` retain references**: shrinking or
+  clearing an `Array` or `@deque.Deque` does not zero vacated slots, so removed
+  elements stay alive until overwritten, the buffer is replaced, or you call
+  `release_unused(placeholder~)` / `shrink_to_fit()`.
+- Switching containers alone can still box tuples or records; see `valtype.md`
+  for flat element layout on native.
 
 ### `FixedArray::make` shares ONE initial value
 
@@ -80,12 +67,11 @@ test "spread in literals" {
 
 This is the construction-side counterpart of the `..` rest pattern.
 
-### List comprehensions (`[ for x in xs => expr ]`)
+### List comprehensions (`[for x in xs => expr]`)
 
 Array comprehensions work over any iterable (`Array`, `FixedArray`, `ArrayView`,
-ranges, `Map`, custom `iter()`), and overload to both `Array[T]` and
-`ReadOnlyArray[T]` (ideal for dense top-level lookup tables without `makei`
-ceremony):
+ranges, `Map`, custom `iter()`), support error-raising bodies, and overload to
+both `Array[T]` and `ReadOnlyArray[T]` (ideal for dense top-level lookup tables):
 
 ```mbt check
 ///|
@@ -97,15 +83,62 @@ test "comprehensions" {
   let doubled = [for x in fixed => x * 2]
   assert_eq(doubled, [2, 4, 6])
   assert_eq(squares[4], 16)
+  let checked = [
+    for x in [1, 2] => if x < 0 { fail("neg") } else { x * 10 }
+  ]
+  assert_eq(checked, [10, 20])
 }
 ```
 
-**Constraint:** comprehension bodies **cannot** call error-raising functions.
-When mapping with a fallible function, use an explicit `for` loop that pushes
-into an output array so checked errors propagate normally.
+## Bytes & `Buffer()`
 
+`Bytes` is immutable and carries a trailing NUL sentinel on native (excluded
+from `length()`, pattern matching, and iteration; see `strings-regex.md` and
+`ffi/c.md`). Choose byte containers by ownership and mutability:
 
-## Map (mutable, insertion-order preserving)
+| Type | Ownership / mutability | Resizable | Typical use |
+|---|---|---|---|
+| `Bytes` | owned, immutable | no | final payloads, API boundaries |
+| `BytesView` | borrowed, immutable | no | slicing/parsing without copying |
+| `Array[Byte]` | owned, mutable | yes | general mutable byte storage |
+| `FixedArray[Byte]` | owned, mutable | no | fixed-size working buffers |
+| `ArrayView[Byte]` / `MutArrayView[Byte]` | borrowed view | no | passing / mutating slices in place |
+| `Buffer` (`Buffer()`) | owned, mutable builder | yes | incremental construction, then `contents()` |
+
+`Buffer()` is in the prelude (importing `moonbitlang/core/buffer` without naming
+`@buffer.Buffer` warns `unused_package` 0029). Encode text into `Buffer` with an
+explicit encoding (`write_string_utf8`, `write_char_utf8`,
+`write_string_utf16le`); use `StringBuilder()` when you need a `Logger`:
+
+```mbt check
+///|
+test "bytes literals and Buffer" {
+  let b0 : Bytes = b"abcd"
+  let b1 : Bytes = [0xff, 0x00, 0x01]
+  guard b0 is [b'a', ..] && b0[1] is b'b' else { fail("bytes") }
+  ignore(b1)
+
+  let buf = Buffer()
+  buf.write_byte(b'h')
+  buf.write_bytesview(b"i!")
+  assert_true(buf.contents() is b"hi!")
+}
+```
+
+## Map, Set, Queue, Deque, and Sorted containers
+
+- **Prelude**: `Map([], capacity=...)` (insertion-order hash map), `Set([])`
+  (insertion-order hash set), `Array(capacity=...)`, `Buffer()`, `Ref(x)`.
+- **Explicit imports**: `@queue.Queue([], capacity=...)` (`moonbitlang/core/queue`),
+  `@deque.Deque([], capacity=...)` (`moonbitlang/core/deque`),
+  `@sorted_map.SortedMap([])` (`moonbitlang/core/sorted_map`),
+  `@sorted_set.SortedSet([])` (`moonbitlang/core/sorted_set`).
+- **Ordered navigation**: `SortedMap` and `SortedSet` order keys by `Compare`
+  (remember `String::compare` is length-major!) and provide `first`, `last`,
+  `pop_first`, `pop_last`, `first_ge`, `first_gt`, `last_le`, `last_lt`,
+  `range_bounds` (with `@cmp.Bound`), and `rev_iter`.
+
+### Map (mutable, insertion-order preserving)
 
 ```mbt check
 ///|
@@ -155,11 +188,10 @@ Functions taking `StringView`/`BytesView`/`ArrayView[T]` also accept
 
 Built-in sequences and views provide four slicing levels:
 
-- **`x[start:end]` / `clamped_view(start?, end?)`** (moonc ≥ 0.10.13): clamps
-  out-of-range bounds to `[0, length()]`, turns inverted ranges into an empty
-  view, and never aborts. On `String`/`StringView`, a bound splitting a
-  surrogate pair moves inward (use `split_at` for a lossless partition). `Iter`
-  also supports `it[start:end]` (`Iter::clamped_view`).
+- **`x[start:end]` / `clamped_view(start?, end?)`**: clamps out-of-range bounds
+  to `[0, length()]`, turns inverted ranges into an empty view, and never
+  aborts (on `String`/`StringView`, split surrogate pairs snap inward — see
+  `strings-regex.md`). `Iter` also supports `it[start:end]` (`Iter::clamped_view`).
 - **`exact_view(start?, end?)`**: strict bounds — aborts if invalid.
 - **`get_view(start?, end?)`**: checked bounds — returns `None` if invalid.
 - **`unsafe_view(start~, end~)`** (and **`unsafe_mut_view(start~, end~)`**):

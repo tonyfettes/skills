@@ -5,10 +5,9 @@ for `FromJson` / `ToJson`).
 
 ## Quick rules
 
-- Place `#derive(...)` directly above the declaration (after any `///|` / doc comment): `#derive(Debug, Eq)` then `pub struct T { ... }`.
+- Place `#derive(...)` directly above the declaration (after any `///|` / doc comment): `#derive(Debug, Eq)` then `pub struct T { ... }`. Attributes are **single-line** (stack multiple `#derive(...)` lines rather than wrapping one across lines).
 - A trait `T` can be derived only if every field used in the type already implements `T`.
 - Default to `#derive(Debug, Eq)` on data types; add `ToJson` when testing with `json_inspect()`. Reserve `Show` for genuine user-facing display formats via a manual `impl Show for T with fn output(...)`.
-- For `FromJson` / `ToJson` layouts beyond `style`, `rename_fields`, `rename_cases`, and per-field `rename`, implement the trait manually.
 
 ## Trait dispatch (without `pub extend`)
 
@@ -54,12 +53,12 @@ test "derived traits work without pub extend" {
 | `Hash` | `Map` / `HashSet` keys |
 | `Arbitrary` | property testing (`@quickcheck`); write as `#derive(@quickcheck.Arbitrary)` |
 | `Shrink` | counterexample shrinking (`#derive(@quickcheck.Shrink)`) — in-place field shrinking only, see `testing.md` "Property tests" |
-| `ToJson` | `json_inspect`, `Json(x)` / `@json.to_json(x)` (`x.to_json()` needs an `extend` line; builtins such as `String`/`Array` have no `.to_json()` method any more — error 4015) |
-| `FromJson` | `@json.from_json` — the package must import `moonbitlang/core/json` even for the derive alone (else `core_package_not_imported`, 0071) |
+| `ToJson` | `json_inspect`, `Json(x)`, `@json.to_json(x)` |
+| `FromJson` | `@json.from_json` (deriving `FromJson` alone needs no `moonbitlang/core/json` import; importing it without using `@json` triggers `unused_package`, 0029) |
 
 ### `Default` requirements
 
-- **Struct**: every field's type must derive `Default`.
+- **Struct**: every field's type must implement `Default`.
 - **Enum**: exactly one constant (no-payload) variant — ambiguous if multiple, undefined if none.
 
 ```mbt nocheck
@@ -127,10 +126,8 @@ struct S { my_long_name : Int }
 - Combine with `fields(...)` to scope: `#derive(ToJson(fields(x(rename="renamedX"))))`.
 
 ```mbt nocheck
-#derive(
-  FromJson(fields(x(rename="renamedX"))),
-  ToJson(fields(x(rename="renamedX"))),
-)
+#derive(FromJson(fields(x(rename="renamedX"))))
+#derive(ToJson(fields(x(rename="renamedX"))))
 struct JsonTest3 {
   x : Int
   y : Int
@@ -143,4 +140,4 @@ struct JsonTest3 {
 - You need custom keys, conditional fields, computed fields, default values, or version migration.
 - You need a layout other than `legacy` or `flat` (e.g. internally-tagged objects).
 
-`impl ToJson for MyType with fn to_json(self) { ... }` and `impl FromJson for MyType with fn from_json(json) { ... }` are usually clearer than fighting the derive macro.
+`impl ToJson for MyType with fn to_json(self) { ... }` and `impl FromJson for MyType with fn from_json(json, path) { ... }` (`path : @json.DecodeContext`) are usually clearer than fighting the derive macro.

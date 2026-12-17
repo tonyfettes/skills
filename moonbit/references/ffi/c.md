@@ -1,47 +1,34 @@
 # MoonBit C FFI Reference
 
-Step-by-step workflow for binding any C library to MoonBit using native FFI.
-
-**Use this reference when**:
-- Adding `extern "c" fn` declarations for a C library
-- Writing C stub files (`moonbit.h`, `MOONBIT_FFI_EXPORT`)
-- Configuring `moon.pkg` for native builds (`native-stub`, `link.native`)
-- Choosing `#borrow` vs ownership transfer for FFI parameters
-- Wrapping C handles with external objects and finalizers
-- Implementing callback trampolines (closures or `FuncRef`)
-- Converting strings between MoonBit (UTF-16) and C (UTF-8)
-- Running AddressSanitizer to catch memory bugs
+Binding C libraries to MoonBit using native FFI (`extern "c"`, C stubs with
+`moonbit.h`, `moon.pkg` native options, external objects, `#external`, strings,
+and allocator configuration).
 
 **Companion references:**
-- `c-ownership.md` — detailed `#owned` / `#borrow` semantics, `moonbit_incref`/`decref` rules
-- `c-callbacks.md` — callback trampolines (FuncRef, closures)
-- `c-sources.md` — strategies for including C library sources
+- `c-ownership.md` — `#owned` / `#borrow` semantics, `Ref[T]` outputs, `moonbit_incref`/`decref`
+- `c-callbacks.md` — callback trampolines (`FuncRef`, closures)
+- `c-sources.md` — C library source inclusion & nested-tree flattening
 - `c-asan.md` — AddressSanitizer validation
 
 ## Type mapping
 
-Map C types to MoonBit types before writing any declarations.
-
-| C Type | MoonBit Type | Notes |
+| C Type | MoonBit Type | Key action / notes |
 |---|---|---|
-| `int`, `int32_t` | `Int` | 32-bit signed |
-| `uint32_t` | `UInt` | 32-bit unsigned |
-| `int64_t` | `Int64` | 64-bit signed |
-| `uint64_t` | `UInt64` | 64-bit unsigned |
-| `float` | `Float` | 32-bit float |
-| `double` | `Double` | 64-bit float |
-| `bool` | `Bool` | **ABI is** `int32_t`, **not C99** `_Bool` — see Bool pitfall below |
+| `int`, `int32_t` / `uint32_t` | `Int` / `UInt` | 32-bit signed / unsigned |
+| `int64_t` / `uint64_t` | `Int64` / `UInt64` | 64-bit signed / unsigned |
+| `float` / `double` | `Float` / `Double` | 32-bit / 64-bit float |
+| `bool` | `Bool` | **ABI is `int32_t` (4 bytes), NOT C99 `_Bool` (1 byte)** — always interpose a C stub |
 | `uint8_t`, `char` | `Byte` | Single byte |
 | `void` | `Unit` | Return type only |
-| `void *` (opaque, GC-managed) | `type Handle` (opaque) | External object with finalizer |
-| `void *` (opaque, C-managed) | `#external pub type Handle` | No GC tracking; C manages lifetime |
-| `const uint8_t *`, `uint8_t *` | `Bytes` or `FixedArray[Byte]` | Use `#borrow` if C doesn't store it |
-| `const char *` (UTF-8 string) | `Bytes` | Null-terminated by runtime; pass directly to C |
-| `struct *` (small, no cleanup) | `struct Foo(Bytes)` | Value-as-Bytes pattern |
-| `struct *` (needs cleanup) | `type Foo` (opaque) | External object with finalizer |
-| `int` (enum/flags) | `UInt`, `Int`, or constant `enum` | `enum Foo { A = 0; B = 1 }` maps to `int32_t` |
+| `void *` (opaque, GC-managed) | `type Handle` (opaque) | `moonbit_make_external_object(finalizer, size)` |
+| `void *` (opaque, C-managed) | `#external` on `pub type Handle` | No GC tracking; expose `is_null()` and call C destroy explicitly |
+| `const uint8_t *`, `uint8_t *` | `Bytes` or `FixedArray[Byte]` | `#borrow` if C reads only during call; `#owned` if C retains |
+| `const char *` (UTF-8 string) | `Bytes` | Runtime NUL-terminated; `@utf8.encode` / `@utf8.decode_lossy` |
+| `struct *` (small, no cleanup) | `struct Foo(Bytes)` | Value-as-Bytes via `moonbit_make_bytes` |
+| `struct *` (nullable return) | `Ref[Foo]` out-param + status | Avoid `T?` return on external objects (ABI broken) |
+| `int` (enum/flags) | `UInt`, `Int`, or constant `enum` | Constant `enum` maps to `int32_t` |
 | callback function pointer | `FuncRef[...]` or closure | See `c-callbacks.md` |
-| output `int *` | `Ref[Int]` | Borrow the Ref |
+| output `int *` | `Ref[Int]` | `#borrow(out)`, C writes through pointer, MoonBit reads `.val` |
 
 ## Workflow
 
@@ -77,16 +64,15 @@ options(
 
 | Field | Purpose |
 |---|---|
-| `"native-stub"` | C source files to compile. Must be in the same directory as `moon.pkg`. |
+| `"native-stub"` | C source files to compile (must live in the same directory as `moon.pkg`). |
 | `targets` | Gate `.mbt` files to backends: `"ffi.mbt": ["native"]` |
-| `link: { "native": { "cc-flags": ... } }` | Compile flags (`-I`, `-D`). Only for system libraries. |
-| `link: { "native": { "cc-link-flags": ... } }` | Linker flags (`-L`, `-l`). Only for system libraries. |
+| `link: { "native": { "cc-flags": ... } }` | Compile flags (`-I`, `-D`) for generated C (system libraries only) |
+| `link: { "native": { "cc-link-flags": ... } }` | Linker flags (`-L`, `-l`) — **applies only to executable/test packages, not transitively from libraries** (use `--moonbit-unstable-prebuild` `link_configs` for library bindings; see `project-config.md`) |
 | `link: { "native": { "stub-cc-flags": ... } }` | Compile flags for stub files only |
-| `link: { "native": { "exports": [...] } }` | Export MoonBit functions to C (reverse direction) |
 
-> **Warning — `supported_targets`:** Avoid package-wide `supported_targets = "native"` unless the whole package is native-only. Use `targets` to gate individual files when only the FFI file is native-specific.
+> **Target gating:** Set `supported_targets = "native"` on native-only binding packages so `moon check --target all` skips them cleanly. Use file-level `targets` alone only when other backends have real implementations.
 
-> **Warning — `cc` / `cc-flags` portability:** Setting `cc` disables TCC for debug builds. Setting `cc-flags` with `-I` / `-L` breaks Windows portability. Only set these for system libraries.
+> **Portability:** Setting `"cc"` disables TCC for debug builds; hardcoding `-I`/`-L` in `cc-flags` breaks Windows portability. Use `--moonbit-unstable-prebuild` (`project-config.md`) for cross-platform library discovery.
 
 **Including library sources**: see `c-sources.md` for strategies (flat, header-only, flattening nested trees, system libraries).
 
@@ -171,26 +157,19 @@ extern "c" fn raw_create() -> RawPtr = "lib_create"
 extern "c" fn raw_destroy(ptr : RawPtr) = "lib_destroy"
 ```
 
-`#external` is an annotation (like `#borrow` and `#owned`) — it goes on its own line BEFORE the `type` declaration, not on the same line.
-
-No C stub wrapper or `moonbit_make_external_object` needed — the extern calls the C function directly. Use this when the C API has explicit create/destroy and you want manual lifetime control, OR for **borrowed opaque pointers** (transfer="none"), like signal parameters or borrowed returns that you must not free.
+Place `#external` on its own line directly above the `type` declaration (just
+like `#borrow` and `#owned`). No C stub wrapper or
+`moonbit_make_external_object` is needed — the extern calls the C function
+directly. Use this when the C API has explicit create/destroy functions for
+manual lifetime control, or for **borrowed opaque pointers** (`transfer="none"`),
+such as signal parameters or borrowed returns that you must not free.
 
 #### Ownership annotations
 
-| Annotation | When to use |
-|---|---|
-| `#borrow(param)` | C only reads during the call; does not store a reference |
-| `#owned(param)` | Ownership transfers to C; C must `moonbit_decref` when done |
-
-Rules:
-- Annotate every non-primitive parameter as `#borrow` or `#owned` — an
-  unannotated pointer-typed parameter is a compile error (`unannotated_ffi`,
-  0055, error by default).
-- Primitives (`Int`, `UInt`, `Bool`, `Double`, etc.) are passed by value — no annotation needed.
-- When unsure whether C stores a reference, default to `#owned` and pair with `moonbit_decref`.
-- Use `Ref[T]` with `#borrow` for output parameters where C writes a value back.
-
-See `c-ownership.md` for detailed semantics.
+Annotate every non-primitive FFI parameter with `#borrow(param)` (C reads only
+during the call) or `#owned(param)` (C takes ownership and must call
+`moonbit_decref`) — omitting the annotation is compile error 0055. See
+`c-ownership.md` for full rules, `Ref[T]` outputs, and `incref`/`decref`.
 
 #### String conversion across FFI
 
@@ -274,26 +253,12 @@ You need a `moonbit_foo_placeholder()` that returns a valid-but-empty external o
 | `Moonbit_array_length(arr)` | Length of GC-managed array or Bytes |
 | `MOONBIT_FFI_EXPORT` | Required macro on all exported functions |
 
-For the full API, read `$MOON_HOME/lib/moonbit.h` (default `MOON_HOME` is `~/.moon`).
+For the full API, read `$MOON_HOME/include/moonbit.h` (default `MOON_HOME` is `~/.moon`).
 
 ### Phase 3: MoonBit API
 
-Build safe public wrappers over the raw externs.
-
-**Type declarations:**
-
-```mbt nocheck
-///|
-type Parser               // opaque, backed by external object (has finalizer)
-
-///|
-struct Settings(Bytes)    // value type, backed by GC-managed Bytes
-
-///|
-struct Node(Bytes)        // small value struct
-```
-
-**Safe constructors and methods:**
+Build safe public wrappers over the raw externs (constructors, methods, and
+error mapping from C status codes):
 
 ```mbt nocheck
 ///|
@@ -305,11 +270,7 @@ pub fn Parser::create() -> Parser {
 pub fn Parser::set_language(self : Parser, language : Language) -> Bool {
   ts_parser_set_language(self, language)
 }
-```
 
-**Error mapping:**
-
-```mbt nocheck
 ///|
 pub fn result_from_status(status : Int) -> Unit raise {
   if status < 0 {
@@ -318,7 +279,7 @@ pub fn result_from_status(status : Int) -> Unit raise {
 }
 ```
 
-For callback patterns (FuncRef, closures, trampolines), see `c-callbacks.md`.
+For callback patterns (`FuncRef`, closures, trampolines), see `c-callbacks.md`.
 
 ### Phase 4: Testing
 
@@ -328,34 +289,12 @@ moon test --target native -v
 
 Run AddressSanitizer (`MOONBIT_ALLOCATOR=system` + `MOON_CC` wrapper) to catch memory bugs — see `c-asan.md`.
 
-## Decision table
-
-| Situation | Pattern | Key action |
-|---|---|---|
-| C reads pointer only during call | `#borrow(param)` | No decref in C |
-| C takes ownership of pointer | `#owned(param)` | C must `moonbit_decref` |
-| C handle needs cleanup on GC | External object + finalizer | `moonbit_make_external_object` |
-| C pointer, C manages lifetime | `#external` annotation on `type` | No GC tracking; call C destroy explicitly |
-| Small C struct, no cleanup | Value-as-Bytes | `moonbit_make_bytes` + `struct Foo(Bytes)` |
-| Borrowed opaque pointer (transfer="none") | `#external pub type Foo` | No finalizer, no RC overhead |
-| C returns null on failure (external object) | `Ref[T]` output + error code | Avoid `T?` return — ABI broken |
-| Callback with data parameter | FuncRef + Callback trick | See `c-callbacks.md` |
-| Callback without data parameter | FuncRef only | See `c-callbacks.md` |
-| C string (UTF-8) output | `Bytes` across FFI | `moonbit_make_bytes` + `memcpy` in C; `@utf8.decode_lossy` in MoonBit |
-| C function uses `bool` in signature | Stub wrapper with `int` | Return `(int)c_func()` in C; accept `int`, cast `(bool)` when calling C |
-| Output parameter (`int *result`) | `Ref[T]` with `#borrow` | C writes into Ref; MoonBit reads `.val` |
-
 ## Additional C FFI guidelines
 
-1. **Ownership & lifetime checklist**: use `#borrow` only for call-scoped reads; pair every `#owned` parameter with `moonbit_decref`; release only the inner C resource in finalizers (the GC owns the external object container); use external objects (not `moonbit_make_bytes`) for structs owning inner heap pointers; `moonbit_incref` before invoking MoonBit callbacks (`c-ownership.md`, `c-callbacks.md`); mark every exported C symbol `MOONBIT_FFI_EXPORT`.
-
-2. **Use `moonbitlang/core/encoding/utf8` for String↔Bytes at FFI boundaries** rather than writing custom byte loops or C-side encoding helpers.
-
-3. **Design typed wrapper APIs**: return domain structs/enums from public wrappers, and keep private raw externs named after the C symbol (without `ffi_`/`_ffi` affixes). For raw `#external` C pointer types, expose `is_null()` directly (an intentional FFI exception to the `Option`-for-absence rule in `types.md`; GC-managed external objects still return `T?` via the `Ref[T]` pattern above).
-
-4. **Prefer `link.native` over runtime `dlopen`/`dlsym`**: reserve `dlopen`/`dlsym` for genuinely optional dependencies (discuss with the user before replacing `link.native` to work around a dev-loop/TCC issue; release-mode tests often suffice).
-
-5. **Disabling bundled mimalloc (Linux allocator conflicts)**: native executables link mimalloc via `$MOON_HOME/lib/libmoonbitrun.o`, which can conflict with `dlopen`'d libraries (e.g. CEF). Select the system allocator per build:
+1. **Mark every exported C stub `MOONBIT_FFI_EXPORT`** and release only the inner C resource in finalizers (never `free()` the GC-owned external object container).
+2. **Design typed wrapper APIs**: return domain structs/enums from public wrappers, and name private raw externs directly after the C symbol. For raw `#external` C pointer types, expose `is_null()` directly (an intentional FFI exception to the `Option`-for-absence rule in `types.md`; GC-managed external objects still return `T?` via the `Ref[T]` pattern above).
+3. **Prefer `link.native` over runtime `dlopen`/`dlsym`**: reserve `dlopen`/`dlsym` for genuinely optional dependencies (discuss with the user before replacing `link.native` to work around a dev-loop/TCC issue; release-mode tests often suffice).
+4. **Disabling bundled mimalloc (Linux allocator conflicts)**: native executables link mimalloc via `$MOON_HOME/lib/libmoonbitrun.o`, which can conflict with `dlopen`'d libraries (e.g. CEF). Select the system allocator per build:
 
    ```sh
    MOONBIT_ALLOCATOR=system moon build --target native   # or test/run; values: mimalloc | system

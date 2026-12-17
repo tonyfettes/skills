@@ -13,8 +13,8 @@ patterns, `Map` patterns, and `Json` patterns. For regex matching (`=~`), see
   a compile **error** (`partial_match`, 0011).
 - **`expr is Pat`** produces a `Bool` and introduces bindings into the right
   side of `&&`, the `if`/`while` true branch, and the code after
-  `guard ... else`. Negation is `!(expr is Pat)` (no `is not`); bindings do not
-  escape `||` or negation.
+  `guard ... else`. Negate a pattern test with `!(expr is Pat)`; bindings stay
+  scoped to the positive branch.
 
 ## Core patterns (`struct`, `enum`, `or`, `as`, ranges, `const`)
 
@@ -25,7 +25,7 @@ patterns, `Map` patterns, and `Json` patterns. For regex matching (`=~`), see
 - **`as` bindings**: bind the matched value alongside a nested pattern
   (`[first, ..] as all`, `1..=9 as digit`).
 - **Range patterns**: inclusive `a..=b`, half-open `a..<b`, and open-ended
-  `_..<b` / `a..<_` (inclusive `a..=_` is error 3019 — use `a..<_`).
+  `_..<b` / `a..<_` (always half-open with `_`).
 - **`const` patterns**: uppercase `const` identifiers match by value; lowercase
   identifiers always bind a new variable.
 
@@ -276,19 +276,17 @@ Because JSON literals are overloaded in pattern position, you can match objects
 (`{ "k": pat, .. }`), arrays (`[p1, p2, .. rest]`), strings (`"ok"`), numbers
 (`42`, `-5`, `9.5`), and booleans (`true`, `false`) directly alongside `Json`
 constructors (`String(s)`, `Number(n, ..)`, `Array(arr)`, `Object(map)`, `Null`,
-`True`, `False`). Optional keys (`"k"? : opt` binding `Json?`) work just like
-in `Map` patterns.
+`True`, `False`). Match numbers with `Number(n, ..)` (including `..` for the
+labelled `repr~ : String?` field), or `Number(n, repr=Some(raw))` when
+preserving original source text via `@json.parse(..., preserve_number_repr=true)`.
+Optional keys (`"k"? : opt` binding `Json?`) work just like in `Map` patterns.
 
-**Three silent traps to avoid:**
+**Two silent traps to avoid:**
 
 1. **Match JSON null with `Null`, NEVER lowercase `null`.** In expressions
    `null` is the prelude `let null : Json`, but in a pattern lowercase `null`
    is a **variable binding** that matches *any* JSON value!
-2. **Write `Number(n, ..)`, not `Number(n)`.** `Number` has a labelled
-   `repr~ : String?` field; omitting `..` warns `missing_pattern_arguments`
-   (0021). Use `Number(n, repr=Some(raw))` when you need the original source
-   spelling from `@json.parse(..., preserve_number_repr=true)`.
-3. **JSON object patterns follow the same open-pattern rule as `Map` above**:
+2. **JSON object patterns follow the same open-pattern rule as `Map` above**:
    always include `..`, and guard `Object(m) if m.length() == N` when exact keys
    are required.
 

@@ -1,6 +1,9 @@
 # MoonBit Methods, Traits, and Operators
 
-Method declaration, dot-syntax resolution, trait definition and `impl`, `Self`, default trait methods (`= _`), trait inheritance, trait visibility, trait objects (`&Trait`), `#must_implement_one`, local methods on foreign types, operator overloading, and indexing operators via `#alias`. Split out of `language.md`.
+Method declaration, dot-syntax resolution, trait definition and `impl`, `Self`,
+default trait methods (`= _`), trait inheritance, trait visibility, trait
+objects (`&Trait`), `#must_implement_one`, local methods on foreign types,
+operator overloading, and indexing operators via `#alias`.
 
 ## Methods and traits
 
@@ -43,8 +46,7 @@ fn[T : Named] label(_value : T) -> String {   // T must appear in the signature
 }
 
 ///|
-/// With several bounds, qualify calls as `Trait::method(value)` — dot calls
-/// and `T::m()` warn `type_param_method` (0083) there
+/// With several bounds (or super-trait methods), qualify calls as `Trait::method(value)`
 fn[T : Show + Hash] describe(value : T) -> String {
   "\{Show::to_string(value)} #\{Hash::hash(value)}"
 }
@@ -139,7 +141,7 @@ pub(open) trait Container {
 
 ### Default trait methods (`= _`)
 
-Traits can supply default method bodies. The declaration uses the `= _` marker so readers see at-a-glance which methods have defaults; the body is provided in a separate `impl T with fn method(...) { ... }` block (`fn` is the canonical `moon fmt` spelling on v1.0.0-rc1; omitting `fn` still compiles and `moon fmt` inserts it):
+Traits can supply default method bodies. The declaration uses the `= _` marker so readers see at-a-glance which methods have defaults; the body is provided in a separate `impl T with fn method(...) { ... }` block:
 
 ```mbt nocheck
 pub(open) trait J {
@@ -157,7 +159,7 @@ Implementers only need to provide `f` — `f_twice` is inherited. They may still
 
 For traits where every method has a default, write `impl Trait for Type` (no method clause) to register the implementation and let the compiler verify all defaults apply. This also serves as a TODO marker.
 
-**Empty traits are NOT auto-implemented** (despite older docs claiming otherwise) — `fn[T : Marker] f(x : T)` rejects any type without an explicit `impl Marker for Type`. Write the (empty) `impl` for each type you want in.
+**Empty (marker) traits require explicit `impl`s**: write `impl Marker for Type` for each conforming type so `fn[T : Marker]` accepts it.
 
 ### `#must_implement_one`
 
@@ -202,7 +204,7 @@ pub(open) trait Draw     { fn draw(Self, Int, Int) -> Unit }
 pub(open) trait Object: Position + Draw {}      // Object requires both
 
 pub fn[O : Object] render(obj : O) -> Unit {
-  let (x, y) = Position::pos(obj)               // `obj.pos()` warns 0083: super-trait method
+  let (x, y) = Position::pos(obj)               // qualify super-trait methods via Trait::method
   Draw::draw(obj, x, y)
 }
 ```

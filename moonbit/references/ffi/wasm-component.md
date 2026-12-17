@@ -43,7 +43,7 @@ wit-bindgen moonbit wit/world.wit --out-dir . \
 
 | Flag | Effect |
 |---|---|
-| `--derive-eq` | add `Eq` derives to generated types (`--derive-show` emits deprecated `Show` derives; prefer `#derive(Debug)` in hand-written code) |
+| `--derive-eq` | add `Eq` derives to generated types (use `#derive(Debug)` in hand-written code for diagnostics) |
 | `--derive-error` | WIT variants/enums with "Error" in the name become MoonBit `suberror`s, so `raise`/`catch` integrate naturally |
 | `--ignore-stub` | regenerate bindings after a WIT change WITHOUT touching your `stub.mbt` implementations |
 | `--project-name <name>` | override the module name (useful when embedding into a larger project) |
@@ -95,7 +95,6 @@ Or use a host program (e.g. the bytecodealliance `component-docs`
 
 ## Q&A: `spectest.print_char` import
 
-Plain-wasm output may import `spectest.print_char` — that's how MoonBit prints
-(one UTF-16 code unit at a time). For portable/component output, avoid
-`println`; if the import still appears in the final binary, eliminate it with
-[`wasm-merge`](https://github.com/WebAssembly/binaryen) or similar tools.
+`println` introduces a `spectest.print_char` host import (`js-wasm.md`). Omit
+`println` in component output; if the import remains in the final binary, strip
+it with [`wasm-merge`](https://github.com/WebAssembly/binaryen).

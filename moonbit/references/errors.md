@@ -1,15 +1,16 @@
 # MoonBit Error Handling (Checked Errors)
 
-Declaring and raising `suberror`s, `raise`/`catch`/`noraise`, error polymorphism (`raise?`), the `Error` bound on generics, and `try` block inference. Split out of `language.md`.
+Declaring and raising `suberror`s, `raise`/`catch`/`noraise`, error polymorphism
+(`raise?`), the `Error` bound on generics, and `try` block inference.
 
 ## Error handling (checked errors)
 
-MoonBit uses checked errors tracked in function signatures (`raise` or `raise SomeError`); all errors are subtypes of `Error` and custom errors use `suberror`. Calls inside a raising function propagate errors directly without a `try` keyword:
-- Plain call inside a `raise` function — propagates automatically.
+MoonBit uses checked errors tracked in function signatures (`raise` or `raise SomeError`); all errors are subtypes of `Error` and custom errors use `suberror`. Calls inside a raising function propagate errors directly without a call-site marker:
+- Plain call inside a `raise` function — propagates automatically. Prefer letting the original error propagate straight through rather than wrapping it in a new variant unless a caller specifically matches on that variant.
 - `expr catch { ... }` or `try { } catch { } [noraise { }]` — handle explicitly.
 - `try! expr` — abort if it raises.
 
-To capture a raising call as a value (`try?` is removed), write `try Some(f()) catch { _ => None }` when the error value is unneeded, `try Ok(f()) catch { e => Err(e) }` to keep it, or `try ... catch ... noraise { ... }` to branch on both outcomes. Handle or propagate errors explicitly — when "no value" is a legitimate outcome, return `T?` (see "Modeling absence" in `references/types.md`).
+To capture a raising call as a value, write `try Some(f()) catch { _ => None }` when the error value is unneeded, `try Ok(f()) catch { e => Err(e) }` to keep it, or `try ... catch ... noraise { ... }` to branch on both outcomes. When "no value" is a legitimate outcome, return `T?` (see "Modeling absence" in `types.md`).
 
 ```mbt check
 ///|
@@ -66,9 +67,7 @@ fn handle_parse(s : String, position~ : Position) -> Int {
 
 ///|
 test "convert to a value" {
-  // replaces the removed `try?`; keep `Result` as local data — a function
-  // returning `Result[T, SomeError]` warns `result_error_return` (0078):
-  // declare `-> T raise E` instead
+  // Keep `Result` as local data; declare raising functions as `-> T raise E`
   let r : Result[Int, ParseError] = try parse_int("", position=Position(0, 0)) catch {
     err => Err(err)
   } noraise {
@@ -78,21 +77,13 @@ test "convert to a value" {
 }
 ```
 
-A test that expects a *specific* failure uses `@test.expect_error` (from `moonbitlang/core/test`; async: `@test.expect_error_async`) to obtain the concrete error `E` and assert the variant directly (see `testing.md`):
-
-```mbt nocheck
-assert_true(
-  @test.expect_error(() => Snapshot(title="  ", html="<html/>", json="{}"))
-  is EmptyTitle,
-)
-```
-
-All `async` functions can raise errors without explicitly stating `raise`.
+For testing expected failures (`@test.expect_error`, `@test.assert_raise`), see
+`testing.md`. All `async` functions can raise errors without explicitly stating
+`raise`.
 
 **Returning a function from a raising function**: parenthesize the returned
-function type before `raise` — `-> ((A) -> B) raise E`, not `-> (A) -> B raise E`
-(the unparenthesized form attaches `raise E` to the returned function type
-rather than the outer function).
+function type before `raise` — `-> ((A) -> B) raise E` — so `raise E` applies to
+the outer function rather than the returned closure.
 
 ### Variant suberrors carry their display text in `Show`
 
@@ -192,9 +183,9 @@ try {
 }
 ```
 
-`E::_` matches **any** constructor of suberror `E` (verified on moonc 0.10.16), so an
-`Error` can be narrowed by type without listing variants; `E::_ as err` binds
-`err : E`, keeping `E`'s own impls (`Repr(err)` needs `E : Debug`):
+`E::_` matches **any** constructor of suberror `E`, so an `Error` can be
+narrowed by type without listing variants; `E::_ as err` binds `err : E`,
+keeping `E`'s own impls (`Repr(err)` needs `E : Debug`):
 
 ```mbt nocheck
 f() catch {
@@ -208,8 +199,8 @@ f() catch {
 
 When a raising call and a pattern miss on its result lead to the same outcome,
 put the pattern arms in `noraise` and the raise in `catch`; the pair reads as
-one decision and needs no placeholder value (`Json::null()`, `Option`) to
-carry "it did not parse" across to a later `match`:
+one decision with no intermediate placeholder value carrying parse failure to a
+later `match`:
 
 ```mbt nocheck
 let invalid = "The share server did not return a valid share link."
@@ -220,17 +211,3 @@ try body.json() catch {
   _ => Failed(message=invalid)
 }
 ```
-
-## Let errors propagate directly
-
-Let raising calls propagate their original error straight through:
-
-```mbt nocheck
-let toolchain = @moonbit.resolve_toolchain()
-```
-
-When callers only render the error's `Show` text (a log line, a JSON-RPC
-`message`), propagating the original error keeps messages clean instead of
-stacking redundant prefixes. Wrap into a new variant only when a caller
-specifically matches on that variant, and remove the variant again if nothing
-matches it.

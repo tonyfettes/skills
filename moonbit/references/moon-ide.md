@@ -1,9 +1,6 @@
 # `moon ide` Reference
 
-`moon ide` subcommands provide semantic navigation, API discovery, and refactoring for MoonBit projects. **Always prefer `moon ide` over manual `grep` / file searching** — the IDE tools understand MoonBit semantics, save tokens, and are more precise (grep picks up comments and unrelated matches).
-
-Exact definition lookup is `peek-def` and fuzzy symbol search is
-`workspace-symbols`. Every subcommand also accepts a standalone `.mbtx` file.
+`moon ide` subcommands provide semantic navigation, API discovery, and refactoring for MoonBit projects. **Always prefer `moon ide` over manual `grep` / file searching** — the IDE tools understand MoonBit semantics, save tokens, and are more precise (grep picks up comments and unrelated matches). Every subcommand also accepts a standalone `.mbtx` file.
 
 Common flags on every subcommand: `--no-check` (skip the implicit
 `moon check` that refreshes the build graph first) and `--target <backend>`
@@ -145,9 +142,10 @@ moon ide find-references <token> --loc <path[:line[:col]]>
 moon ide find-references --loc <path:line:col> [--json]
 ```
 
-Same symbol forms and `--loc` resolution rules as `peek-def`. Output: the
-resolved definition followed by all reference locations; `--json` prints them
-as an array.
+Same symbol forms and `--loc` resolution rules as `peek-def`. Output lists
+reference locations (**excluding definitions by default**; pass
+`--include-definition` to include them). With `--json`, prints an array of
+`{ path, range, is_test }` objects, or `null` when empty.
 
 ## `moon ide rename` — semantic rename
 
@@ -204,18 +202,12 @@ Reports how public APIs are used by dependents — exported items annotated
 with usage counts. With no paths, analyzes all local packages in the module
 or workspace. Use it when planning safe refactors and API shrinkage.
 
-Practical usage (validated on moon 0.1.20260807):
+Practical notes:
 
 - **Mixed-target workspace: run from the module dir and pass `--target`.**
   A bare workspace-wide run checks the canonical backend and *silently
   omits* packages that only build on another target (e.g. js-only frontend
-  packages simply don't appear in the report). `cd <module> && moon ide
-  analyze --target js` brings them back.
-- **The path filter can fail to match valid package dirs** ("no package
-  directories found in input paths" for a directory that clearly holds a
-  `moon.pkg`, relative or absolute, from any cwd). Workaround: run with no
-  paths and extract your package's section from the output (it is delimited
-  by `package "<full/pkg/path>"` headers).
+  packages). `cd <module> && moon ide analyze --target js` includes them.
 - **Reading `usage: N (M in test)`: counts are dependents-only.**
   Same-package callers are NOT counted, and the package's own black-box
   `*_test.mbt` files compile as a separate package, so they count as
@@ -230,10 +222,3 @@ Practical usage (validated on moon 0.1.20260807):
 - Structs whose fields all show `usage: 0` are annotated
   `// (all) or (open) can be removed` — construction counts as field usage,
   so this annotation is semantic evidence no dependent builds the value.
-
-## `moon ide gen-symbols`
-
-Writes all symbols of the **current package** to `./symbols.jsonl` (with
-declaration and name ranges). Mainly for tooling and tests; it prints nothing
-to stdout and drops a file into the package directory — prefer
-`workspace-symbols` for interactive lookup.

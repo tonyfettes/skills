@@ -1,41 +1,22 @@
 # MoonBit User-Defined Types & Visibility
 
-Defining types (struct / enum / `extenum` / newtype / type alias / `derive`),
-custom constructors, access control, and modeling absence. Split out of
-`language.md` — pattern matching is in `pattern-matching.md`, traits and
-methods are in `traits-methods.md`, evolving a published API (`#alias`,
-`#deprecated`, `#visibility`, ...) in `refactoring.md` ("Evolving public APIs").
+Defining types (`struct`, `enum`, `extenum`, tuple-struct newtype, type alias),
+custom constructors (`Type::Type`), access control, `#non_exhaustive`, and
+modeling absence with `Option`.
 
 ## Access control
 
-Fine-grained visibility modifiers.
+Functions (`fn`) are private to the current package by default (`pub fn` exports
+them). Types (`struct` / `enum`) have four visibility levels:
 
-```mbt nocheck
-///|
-/// `fn` defaults to private — only visible in current package
-fn internal_helper() -> Unit { ... }
+| Modifier | Name visible outside | Read / match outside | Construct outside |
+|---|---|---|---|
+| `priv struct` / `priv enum` | no | no | no |
+| `struct` / `enum` (default = **abstract**) | yes | no | no |
+| `pub struct` / `pub enum` (**readonly**) | yes | yes | no |
+| `pub(all) struct` / `pub(all) enum` | yes | yes | yes |
 
-///|
-pub fn get_value() -> Int { ... }
-
-///|
-/// Struct (default) — type visible outside package as abstract, implementation hidden
-struct DataStructure { }
-
-///|
-/// `priv struct` — fully hidden: name unreferenceable outside the package
-priv struct Secret { }
-
-///|
-/// `pub struct` — readable and pattern-matchable outside package, NOT constructible outside
-pub struct Config { }
-
-///|
-/// `pub(all)` — full access: read, pattern match, AND construct outside
-pub(all) struct Config2 { }
-```
-
-Traits have four visibility levels (`priv` / abstract / `pub` / `pub(open)`) and
+Traits have their own four levels (`priv` / abstract / `pub` / `pub(open)`) and
 separate impl visibility — see `traits-methods.md`.
 
 ### `priv` fields in `pub struct`
@@ -57,31 +38,15 @@ pub fn Session::open(id : Int) -> Session { { id, secret: "internal" } }
 
 **Public cannot depend on `priv`** — `pub struct X(Inner)` (or `pub fn` signatures) referencing a `priv Inner` fails with `[4046] A public definition cannot depend on private type`. Default `struct` (no modifier) is already abstract to outside packages, so it works as the inner of a `pub` newtype. Only reach for `priv` when you want the type name itself completely unnameable from other packages — and in that case, drop `pub` on the wrapper too and export it via a custom constructor `pub fn X::X(...)` or factory functions (the type becomes opaque in the `.mbti`).
 
-### Visibility design heuristics
+### Choosing visibility
 
-Use this decision order when choosing visibility:
-
-1. If the item is purely implementation detail, keep it private.
-   Use `priv` for helper types whose names should not appear in public
-   signatures or `.mbti`.
-2. If outside code only needs to hold/pass the value and call methods, prefer
-   opaque `struct` / `enum` without `pub`.
-3. If outside code needs to inspect fields or pattern-match variants, use
-   `pub struct` / public enum deliberately.
-4. If outside code must also construct the value directly, consider `pub(all)`,
-   but treat that as a stronger API promise.
-
-Review `.mbti` after `moon info` with this lens:
-
-- Could this public item be private?
-- Could this readable type be opaque instead?
-- Is a public mutable field really necessary?
-- Is this item public only because tests currently touch it?
-
----
-
+1. Keep implementation-only types `priv` so they stay out of `.mbti`.
+2. Default exported handles/containers to abstract (`struct` / `enum`) and add `pub` only when callers need field reads or pattern matching; reserve `pub(all)` for value types callers should construct directly.
+3. When reviewing `pkg.generated.mbti`, audit whether any public item can become private/opaque or whether any `pub` `mut` field can be encapsulated behind methods.
 
 ## User-defined types
+
+Declare all `struct`, `enum`, `extenum`, and `type` definitions at top level.
 
 ### struct
 
@@ -101,13 +66,6 @@ test "mut field" {
   let q : Point = { x: 1, y: 2 }
   q.y = 3                                    // only `mut` fields can be assigned
   assert_eq(q.y, 3)
-}
-
-///|
-/// pub(all) — readable AND constructible outside the package
-pub(all) struct Config {
-  host : String
-  port : Int
 }
 ```
 
@@ -256,10 +214,9 @@ pub fn describe(event : @base.LogEvent[String]) -> String {
 ### `#non_exhaustive` enums
 
 `#non_exhaustive` on a public enum reserves the right to add constructors. In
-**other** packages, a `match` must end with a `TypeName::..` arm even when
-every current constructor is listed (otherwise `partial_match`, an error); a
-`_` arm after all known constructors warns `unused_pattern` and suggests
-`TypeName::..`. Using `T::..` on an ordinary enum warns (0093).
+**other** packages, close every `match` on it with a `TypeName::..` arm even
+when all current constructors are listed; reserve `TypeName::..` for
+`#non_exhaustive` enums:
 
 ```mbt nocheck
 // pkg base:
@@ -276,11 +233,6 @@ match mode {
   @base.Mode::.. => "newer mode"              // required outside `base`
 }
 ```
-
-### No local types
-
-A `struct`/`enum` declared inside a function body is a parse error, even though older docs present it as a
-feature. Define types at toplevel.
 
 ### Newtype / tuple-struct
 
@@ -311,42 +263,16 @@ pub type UserId = Int                       // Int is aliased to UserId (symlink
 
 ### Derivable traits
 
-Attach derives via `#derive(...)` directly above the declaration. Default to
-`#derive(Debug, Eq)` for data types, add `ToJson` when testing with
-`json_inspect()`, and write a manual `impl Show` for user-facing display
-formats. See `derive.md` for the full derivable-trait table, JSON options, and
-trait dispatch rules.
-
-```mbt check
-///|
-#derive(Debug, Eq, ToJson)
-priv struct Coordinate {
-  x : Int
-  y : Int
-}
-
-///|
-#derive(Debug, Eq, Compare)
-priv enum Status {
-  Active
-  Inactive
-}
-```
-
----
-
+Attach `#derive(Debug, Eq)` (plus `ToJson`, `Compare`, `Hash`, `Default`)
+directly above a type declaration; see `derive.md` for trait dispatch, JSON
+options, and manual `Show` guidance.
 
 ## Modeling absence with `Option`
 
-Represent a value that may be missing as `T?` so the type system distinguishes
-absence (`None`) from a valid empty value (`Some("")`). Litmus test: **whenever
-downstream code checks `== ""` / `.is_empty()` / `== -1` to decide "present or
-not", model the value as `T?`** (or raise a typed `suberror`).
-
-The example uses `moonbitlang/core/async/process` (see `references/async.md`).
+Model a value that may be missing as `T?` whenever callers would otherwise test
+`== ""`, `.is_empty()`, or `== -1` to tell presence from absence:
 
 ```mbt nocheck
-// Absence is in the type; errors propagate, and callers decide what None means.
 async fn git_output(dir : String, args : Array[String]) -> String? {
   let result = @process.run("git", args, cwd=dir, stdout=Collect)
   guard result.exit_code == 0 else { return None }
@@ -354,33 +280,11 @@ async fn git_output(dir : String, args : Array[String]) -> String? {
 }
 ```
 
-Apply `T?` consistently across boundaries:
-
-- **Return values**: return `T?` for lookups or computations that can come up
-  empty; raise a typed `suberror` when failure carries diagnostic information
-  (see `references/errors.md`).
-- **Struct fields**: type optional or initially unset fields as `T?` (`String?`,
-  `Int?`, `Array[T]?`).
-- **Parameters**: declare optional arguments as `arg? : T` (bound as `T?` inside
-  and forwarded with `arg?`).
-- **Decoding JSON/protocol input**: raise a decode error for a missing required
-  field; keep missing optional fields as `None` (`T?`).
-- **Flattening defaults**: apply `unwrap_or(...)` only at the final display or
-  serialization boundary where the default genuinely renders as empty.
-- **Error paths**: handle or propagate errors explicitly rather than collapsing
-  them into placeholder values (see `references/errors.md`).
-
-Legitimate empty/null cases outside this rule: `""` as a genuine domain value
-(an empty document, an empty executable suffix), boundary validation rejecting
-empty input (`guard name.trim() != "" else { raise ... }`), and raw `#external`
-C pointers exposing `is_null()` directly (see `ffi/c.md`).
-
----
-
-
-## Pattern matching
-
-Pattern matching (`match`, `is`, struct/enum/`or`/`as`/ranges, array/view,
-string/`Bytes`, bitstring, `Map`, and `Json` patterns) lives in
-`pattern-matching.md`. (See the `extenum` and `#non_exhaustive` sections above
-for open-enum exhaustiveness rules.)
+- Keep `T?` across return values, unset struct fields, optional parameters
+  (`arg? : T`), and missing optional JSON fields (raise a decode error for
+  missing required fields).
+- Flatten with `unwrap_or(...)` only at the final display or serialization
+  boundary.
+- Legitimate exceptions: `""` as a genuine domain value (an empty document),
+  boundary validation rejecting empty input (`guard name.trim() != "" else { raise ... }`),
+  and raw `#external` C pointers exposing `is_null()` directly (`ffi/c.md`).

@@ -1,29 +1,9 @@
 # MoonBit Control Flow
 
-Expressions-as-values, range/functional `for` loops (including state loops), `while` as an expression, and labelled loops/blocks. Split out of `language.md`.
+Pipes (`|>` / `<|`), range and functional state `for` loops, loop `where`
+invariants, `while`/`nobreak`, labelled loops/blocks, and `defer`/`errdefer`.
 
-## Control flow
-
-### Expressions are values
-
-`if`, `match`, loops all return values; the last expression is the return:
-
-```mbt check
-///|
-test "expressions return values" {
-  let n = 1
-  let msg : String = if n > 0 { "pos" } else { "non-pos" }
-  let res : String = match n {
-    0 => "zero"
-    1 => "one"
-    _ => "many"
-  }
-  inspect(res, content="one")
-  inspect(msg, content="pos")
-}
-```
-
-### Pipe operator `|>`
+## Pipe operator `|>`
 
 `x |> f` is `f(x)`; `x |> f(y)` inserts `x` as the **first** argument — `f(x, y)`.
 Useful for left-to-right data pipelines across free functions and `Type::method`
@@ -103,26 +83,10 @@ records — so destructure in the header instead of the first body line.
 
 #### Loop invariants (`where` clause)
 
-Attaches machine-checkable invariants and human-readable reasoning:
-
-```mbt nocheck
-for ... {
-  ...
-} where {
-  proof_invariant : <boolean_expr>,
-  proof_invariant : <boolean_expr>,
-  proof_reasoning : <string>
-}
-```
-
-Writing good invariants:
-1. **Checkable** — use valid boolean expressions over loop variables.
-2. **Boundary witnesses** — for "all elements in arr[0..i)" properties, check only boundary elements.
-3. **Edge cases with `||`** — e.g. `i == 0 || arr[i-1] < value`.
-4. **Reasoning covers three aspects** — Preservation (each `continue` maintains invariants), Termination (decreasing measure), Correctness (invariants at exit imply postcondition).
-
-For full Why3-backed proof-carrying code (`.mbtp` models/predicates/lemmas,
-`proof_require`/`proof_ensure`/`proof_yield`/`proof_decrease`/`proof_assert`,
+Attach checkable `proof_invariant` / `proof_yield` / `proof_reasoning` clauses
+to functional `for` loops via `where { ... }` (as in `binary_search` above). For
+full Why3-backed proof-carrying code (`.mbtp` models/predicates/lemmas,
+`proof_require`/`proof_ensure`/`proof_decrease`/`proof_assert`, `proof_enabled`,
 and `moon prove`), see `proof.md`.
 
 ### State loops with functional `for`
@@ -188,16 +152,15 @@ The no-break block on `while` / functional `for` is spelled `nobreak { ... }`.
 
 ### Labelled loops
 
-Use `label~:` before a loop and `break label~` / `continue label~` to target
-that loop from a nested loop. Keep the trailing `~` on both the label
-declaration and the labelled control-flow statement; `break label` is parsed as
-breaking with the value `label`, not as a labelled break.
+Write the trailing `~` on both the label declaration (`label~:`) and every jump
+targeting it (`break label~`, `continue label~`) so it binds as a label rather
+than a break value:
 
 ```mbt check
 ///|
 test "labelled break" {
   let mut seen = 0
-  outer~: while true {
+  outer~: for ;; {
     for x in [1, 2, 3] {
       seen = x
       if x == 2 {
@@ -248,16 +211,15 @@ test "labelled block" {
 ```
 
 Rules:
-- `continue label~` targets loop labels only; on a block label it fails with
-  error 4112 (exit blocks with `break label~`).
+- Exit labelled blocks with `break label~ [value]` (`continue label~` targets
+  loop labels only).
 - Remove unused block labels (warning `unused_block_label`, 0037).
-- Trailing `~` applies here just as in labelled loops above.
+- Keep the trailing `~` on both declarations and `break` statements.
 
 ## `defer` — scope-exit cleanup
 
-MoonBit has `defer` (there is no `finally`). `defer expr` / `defer { ... }`
-registers cleanup that runs when the enclosing scope exits — on normal exit
-and when an error propagates. Multiple defers run in FILO order:
+Use `defer expr` / `defer { ... }` for scope-exit cleanup — it runs on normal
+exit and when an error propagates. Multiple defers run in FILO order:
 
 ```mbt nocheck
 fn with_raw_mode(term : Terminal) -> Unit raise {

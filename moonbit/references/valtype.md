@@ -83,8 +83,7 @@ A `#valtype` enum stays fully **pattern-matchable** (`match c { None => … ; Rg
 and the payload binds the real type (e.g. a real `RGB`). Its layout is
 `{ uint32_t tag; uint32_t size; union { … } payload; }` — note the extra `size`
 word, so a small value enum is ~12 bytes, not "two words". You gain *no
-allocation*, not minimal size. (Layout read from generated C on an earlier
-toolchain; re-check the C if size matters.)
+allocation*, not minimal size (re-check the generated C if size matters).
 
 A **plain (reference) struct may freely hold `#valtype` fields** — only value
 *containers* are restricted. (E.g. a normal heap `CellStyle` can store inline
@@ -109,36 +108,19 @@ have a useful middle setting:
 | `pub struct RGB(UInt)` | ✅ | ✅ (representation readable) | ❌ blocked (error 4036) |
 | `pub(all) struct RGB(UInt)` | ✅ | ✅ | ✅ |
 
-So **`pub` (not `pub(all)`) on a newtype** = "representation visible enough to
-be a cross-package value payload and to read `.0`, but construction stays
-controlled by your constructor / factory (e.g. `RGB::from_rgb`)." That is usually the right dial when you want a
-packed value type to be carried by a value enum in another package without
-fully re-opening construction. The cost is that the packing layout becomes
-externally observable (read-only).
+So **`pub` (not `pub(all)`) on a newtype** (`pub struct RGB(UInt)`) lets other
+packages embed it in a `#valtype` enum (`#valtype enum StyleColor { None; Palette(Byte); Rgb(RGB) }`)
+and read `.0` while keeping construction controlled via `RGB::from_rgb` (at the
+cost of exposing the packed layout read-only).
 
-## Worked path (packing a tagged color)
+## Verifying in generated C
 
-Goal: a `StyleColor = None | Palette(Byte) | Rgb(RGB)` that is unboxed yet still
-pattern-matchable across packages.
-
-1. Make `RGB` constructor-only first: `pub(all) struct RGB {…}` →
-   `struct RGB {…}` (abstract), converting external `{ r, g, b }` literals to
-   `RGB::from_rgb(…)` (or a custom constructor `fn RGB::RGB(…)` on a named struct). This decouples API from representation.
-2. Flip representation: `struct RGB(UInt)` newtype (now a transparent scalar).
-   In-package literals must also become `RGB::from_rgb`.
-3. Expose just enough: `pub struct RGB(UInt)` so other packages can carry it in
-   a value enum (construction still via `RGB::from_rgb`).
-4. `#valtype enum StyleColor { None; Palette(Byte); Rgb(RGB) }` — unboxed,
-   still matchable, `Rgb` binds a real `RGB`. Writing a non-default color no
-   longer allocates.
-
-## Verifying
-
-Read the generated C (`optimization.md` → "Golden rule"):
+Build a release executable or whitebox test (`optimization.md` → "Golden rule")
+and verify:
 
 - Transparent newtype: constructor returns the bare scalar (`uint32_t`).
 - `#valtype` enum: inline `{ tag, size, union payload }` struct rather than a pointer.
-- Look for `moonbit_make_scalar_valtype_array` or its `_raw` variant for
-  scalar fields. A record containing references can use
-  `moonbit_make_ref_valtype_array` and still be stored inline.
+- Flat arrays: `moonbit_make_scalar_valtype_array` (or `_raw`) for scalar
+  fields, or `moonbit_make_ref_valtype_array` for inline records containing
+  references.
 - Unboxed field/payload: stored inline as `T` rather than a `T*` pointer.

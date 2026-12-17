@@ -1,14 +1,10 @@
 # MoonBit Language Reference
 
-Authoritative syntax reference for writing MoonBit code. Load this before writing any MoonBit syntax you have not recently verified — the language has evolved, and training-era syntax is often wrong.
-
-This file covers the core: gotchas, core facts, primitives, reference semantics, `letrec`, and label/optional parameters. Sibling references: `types.md`, `pattern-matching.md`, `strings-regex.md`, `collections.md`, `bytes.md`, `errors.md`, `control-flow.md`, and `traits-methods.md`.
-
----
+Core syntax and idioms: record update, `const`, `Option`/`guard ... else`,
+primitives/`BigInt`, integer arithmetic, reference semantics, `letrec`,
+labelled/optional parameters, and `SourceLoc`.
 
 ## Must-know gotchas
-
-Real bugs caused by training-era syntax or surprising behaviors. Topic-specific gotchas live in their own references (`types.md` for newtypes/visibility/absence, `strings-regex.md` for UTF-16 indexing/slicing/`StringView`, `traits-methods.md` for cross-package vs local methods, `async.md` for async, `project-config.md` for `moon.pkg` imports).
 
 ### Record update: `{ ..base, field: value }`
 
@@ -58,8 +54,7 @@ let mapped = if opt is Some(v) { v.field } else { default }
 ```
 
 Use `if x is Some(v) { ... } else { ... }` whenever transforming `Some(v)` with
-a fallback — it keeps the happy path first and reads naturally, whereas
-`map_or` / `map_or_else` put the default first and read backwards. Use
+a fallback — it keeps the happy path first and reads naturally. Use
 `guard x is Some(v) else { ... }` for early exit, and reserve `match` for enums
 with several meaningful arms.
 
@@ -83,24 +78,22 @@ invariants with explicit user confirmation (same policy as `abort`).
 
 ## Core facts
 
-- **Expression-oriented**: `if`, `match`, loops return values; the last expression is the return value.
-- **References by default**: Arrays/Maps/structs mutate via reference; use `Ref[T]` for primitive mutability.
-- **Top-level blocks** separated by `///|`. Generate code block-by-block. For blank lines inside a `{...}` block, add a comment line after the blank (comment text optional).
-- **Visibility**: `fn` is private by default. See "Access control" in `types.md`.
+- **Expression-oriented**: `if`, `match`, and loops return values; the last expression is the return value.
+- **Top-level blocks** separated by `///|`. For blank lines inside a `{...}` block, add a comment line after the blank (comment text optional).
 - **Naming**: `lower_snake` for values/functions; `UpperCamel` for types/enums; enum variants start `UpperCamel`.
-- **Packages**: No `import` in code files — call via `@alias.fn`. Configure imports in `moon.pkg`.
+- **Packages**: configure imports in `moon.pkg` and call imported symbols via `@alias.fn`.
 - **Placeholders**: `...` is a valid placeholder for incomplete implementations.
 - **Global values**: immutable by default; generally require type annotations.
-- **Garbage collection**: MoonBit has a GC (no lifetime annotations or ownership system). Use `let mut x = ...` only to reassign a binding; mutating struct fields or collection elements uses reference semantics (see below).
-- **Toplevel mutual recursion**: toplevel functions see each other freely; for local mutual recursion use `letrec` (see below).
 - **Ranges**: `a..<b` (exclusive) / `a..=b` (inclusive) iterate increasing; **decreasing** ranges are `a>..b` (excludes `a`) and `a>=..b` (includes `a`) — `for i in 3>..0` yields `2, 1, 0`; `for i in 3>=..0` yields `3, 2, 1, 0`.
-
----
-
 
 ## Primitives: Int, Char, Byte
 
-MoonBit supports `Byte`, `Int16`, `Int`, `UInt16`, `UInt`, `Int64`, `UInt64`, `Float`, `Double`, etc. Literals overload when the type is known:
+MoonBit supports `Byte`, `Int16`, `Int` (`Int32`), `UInt16`, `UInt` (`UInt32`),
+`Int64`, `UInt64`, `Float`, and `Double` (`moon fmt` canonicalizes `Int`/`UInt`
+to `Int32`/`UInt32`; they are the same types). Number parsing lives in
+`moonbitlang/core/string` (`@string.parse_int`, `parse_uint`, `parse_int64`,
+`parse_double`); integer limits live in `@int.MAX_VALUE` / `@int.MIN_VALUE`.
+Literals overload when the type is known:
 
 ```mbt check
 ///|
@@ -156,11 +149,12 @@ test "numeric literal forms" {
   to 5 bits (`1 << 32 == 1`). For a logical right shift on `Int`, reinterpret
   through unsigned: `((-8).reinterpret_as_uint() >> 1).reinterpret_as_int()`.
 - **Remainder sign**: `%` preserves the sign of the left operand (`-1 % 256 == -1`).
-- **Methods on integer literals**: parenthesize the literal so `.` is not parsed
-  as a decimal point — `(65).to_byte()`, not `65.to_byte()`.
-- **Deterministic PRNG (`@random`)**: `@random.Rand::new()` is a reproducible
-  PRNG, not cryptographic OS entropy — do not use `@random` (or `@env.now()`)
-  for keys, IVs, salts, or tokens.
+- **Methods on integer literals**: parenthesize the literal so `.` invokes a
+  method rather than starting a decimal literal: `(65).to_byte()`.
+- **Randomness (`@random` vs `@env.rand`)**: `@random.Rand()` is a reproducible
+  PRNG, not cryptographic OS entropy. For keys, IVs, salts, or tokens, use
+  `@env.rand(n) -> Bytes?` from `moonbitlang/core/env` (OS CSPRNG on
+  native/JS/Wasm; returns `None` on `wasm-gc` or failure).
 
 ```mbt check
 ///|
@@ -175,7 +169,7 @@ test "integer shifts, remainder, and literal method calls" {
 
 ## Reference semantics
 
-MoonBit passes most types by reference semantically (optimizer may copy immutables). No `mut` needed on parameters to mutate their fields:
+MoonBit is garbage-collected (no lifetime annotations or ownership system) and passes most types by reference semantically (the optimizer may copy immutables). Use `let mut x = ...` only to reassign a local binding; mutating struct fields or collection elements requires no `mut` on the binding or parameter (use `Ref(x)` for primitive mutability):
 
 ```mbt check
 ///|
@@ -195,7 +189,7 @@ fn modify_array(arr : Array[Int]) -> Unit {
 
 ///|
 test "reference semantics" {
-  let counter : Ref[Int] = Ref::{ val: 0 }
+  let counter : Ref[Int] = Ref(0)
   counter.val += 1
   assert_true(counter.val is 1)
 
@@ -231,7 +225,8 @@ test "letrec" {
 
 ## Label and optional parameters
 
-**Prefer labelled (`arg~ : T`) and optional (`arg? : T`) parameters over positional arguments** — especially when a function takes multiple parameters, same-typed parameters, boolean flags, or configuration values. Reserve positional parameters for `self` or a single obvious primary input; labelled arguments make call sites self-documenting and prevent argument-order bugs.
+Use labelled (`arg~ : T`) and optional (`arg? : T`) parameters beyond `self` or
+a single primary input so call sites stay self-documenting:
 
 ```mbt check
 ///|
@@ -262,11 +257,10 @@ test {
 ```
 
 Use `arg~ : Type` for a required label, `arg~ : Type = default` for a defaulted
-label (bound as plain `Type`; `moon fmt` rewrites the older `arg? : Type = default`
-spelling to `arg~ : Type = default`), and `arg? : Type` for an omitted optional
-parameter (already bound as `Type?` inside the body — adding `?` to the type
-creates a nested `Type??`). Prefer labelled optional parameters directly on the
-function signature over an options-bag struct so call sites stay concise.
+label (bound as plain `Type`), and `arg? : Type` for an optional parameter
+without a default (bound as `Type?` inside the body — write the inner `Type`).
+Prefer labelled optional parameters directly on the function signature over an
+options-bag struct so call sites stay concise.
 
 ### Autofill arguments: `SourceLoc` / `ArgsLoc`
 

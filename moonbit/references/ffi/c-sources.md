@@ -12,53 +12,23 @@ the same directory as `moon.pkg`.
 
 Choose the strategy that matches your library, listed by increasing complexity:
 
-### Flat source directory
+### Flat directory & header-only libraries
 
-Libraries with a flat source layout (e.g., Lua) need no special handling — copy
-`.c` and `.h` files directly into the package directory:
-
-```python
-for file in lua_src_dir.iterdir():
-    if file.suffix in (".c", ".h"):
-        shutil.copy2(file, package_dir / file.name)
-```
-
-List them in `native-stub` as-is.
-
-### Header-only
-
-`#define` the implementation macro and `#include` the header in your stub file.
-No copying needed.
-
-```c
-#define STB_IMAGE_IMPLEMENTATION
-#include "stb_image.h"
-#include <moonbit.h>
-```
+- **Flat directory**: copy `.c`/`.h` files directly into the package directory
+  and list the `.c` files in `"native-stub"`.
+- **Header-only (stb-style)**: copy the `.h` file into the package directory
+  and define the implementation macro (e.g. `#define STB_IMAGE_IMPLEMENTATION`)
+  inside a single `stub.c` listed in `"native-stub"`.
 
 ### System library linking
 
-Include only headers in the stub and supply linker flags in `moon.pkg`:
-
-```
-options(
-  link: {
-    "native": {
-      "cc-flags": "-I/path/to/include",
-      "cc-link-flags": "-L/path/to/lib -lmylib",
-    },
-  },
-)
-```
-
-(`link` lives inside `options(...)` with quoted keys; see `project-config.md`.)
-
-> **Portability warning:** `-I`/`-L`/`-l` flags are GCC/Clang conventions.
-> MSVC's `cl.exe` does not accept them. For cross-platform bindings (macOS
-> frameworks, Linux `pkg-config`, Windows SDKs) or link flags that must
-> propagate transitively from a library dependency to downstream executables,
-> use a module-level `--moonbit-unstable-prebuild` `.mbtx` script with
-> `vars` (`${build.*}`) and `link_configs` — see `project-config.md`.
+Include only headers in the stub and configure flags in `options(link: { "native": ... })`
+(`project-config.md`). Remember that `"cc-link-flags"` in `moon.pkg` applies
+only to executable/test packages (it does not propagate transitively from a
+library dependency), and `-I`/`-L`/`-l` flags are GCC/Clang-only. For
+cross-platform bindings (macOS frameworks, Linux `pkg-config`, Windows SDKs) or
+transitive library link flags, use a module-level `--moonbit-unstable-prebuild`
+`.mbtx` script with `vars` (`${build.*}`) and `link_configs` (`project-config.md`).
 
 ### Nested source tree (flattening)
 
