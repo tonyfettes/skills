@@ -1,0 +1,11 @@
+import {
+  "moonbitlang/core/argparse",
+  "moonbitlang/core/async/fs",
+  "moonbitlang/core/env",
+  "moonbitlang/core/json",
+  "moonbitlang/core/path",
+  "tonyfettes/moonbit-skills-linter/core",
+  "tonyfettes/moonbit-skills-linter/rules/safety",
+}
+
+pkgtype(kind: "executable")

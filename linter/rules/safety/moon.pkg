@@ -1,0 +1,6 @@
+import {
+  "moonbitlang/core/list",
+  "moonbitlang/lexer/basic",
+  "moonbitlang/parser/syntax",
+  "tonyfettes/moonbit-skills-linter/core",
+}

@@ -1,0 +1,53 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "tonyfettes/moonbit-skills-linter/core"
+
+import {
+  "moonbitlang/core/debug",
+  "moonbitlang/core/json",
+  "moonbitlang/core/list",
+  "moonbitlang/core/set",
+  "moonbitlang/lexer/basic",
+  "moonbitlang/parser/syntax",
+}
+
+// Values
+pub fn is_rule_disabled(@set.Set[String], Rule) -> Bool
+
+pub fn lint_source(file~ : String, source~ : String, rules~ : ArrayView[Rule], disabled? : @set.Set[String]) -> LintResult
+
+// Errors
+
+// Types and methods
+type Context
+pub fn Context::file(Self) -> String
+pub fn Context::impls(Self) -> @list.List[@syntax.Impl]
+pub fn Context::report(Self, loc~ : @basic.Location, message~ : String) -> Unit
+pub fn Context::source(Self) -> String
+
+#derive(Eq, @debug.Debug, @json.ToJson)
+pub struct Finding {
+  rule : String
+  pack : String
+  file : String
+  line : Int32
+  col : Int32
+  message : String
+}
+
+pub struct LintResult {
+  findings : Array[Finding]
+  parse_reports : Array[@basic.Report]
+}
+
+pub struct Rule {
+  id : String
+  pack : String
+  summary : String
+  // private fields
+}
+pub fn Rule::Rule(id~ : String, pack~ : String, summary~ : String, check~ : (Context) -> Unit) -> Self
+pub fn Rule::qualified_id(Self) -> String
+
+// Type aliases
+
+// Traits

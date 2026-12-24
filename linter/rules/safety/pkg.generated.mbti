@@ -1,0 +1,17 @@
+// Generated using `moon info`, DON'T EDIT IT
+package "tonyfettes/moonbit-skills-linter/rules/safety"
+
+import {
+  "tonyfettes/moonbit-skills-linter/core",
+}
+
+// Values
+pub let rules : ReadOnlyArray[@core.Rule]
+
+// Errors
+
+// Types and methods
+
+// Type aliases
+
+// Traits
